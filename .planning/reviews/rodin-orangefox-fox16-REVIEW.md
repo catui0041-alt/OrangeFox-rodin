@@ -198,7 +198,12 @@ It is dispatch-only, so a push cannot publish an image. It pins the manifest,
 Avrea 16-vCPU label, with 8/32-vCPU choices and `ubuntu-24.04` as a hosted
 fallback; Avrea requires its GitHub App to be installed or the job stays queued.
 A 200 GB Avrea persistent disk is an explicit, billed opt-in because the
-provider does not document its scratch-disk size. The workflow has not been run.
+provider does not document its scratch-disk size. The workflow was dispatched on
+2026-11-30; run **46431159944** on commit `cf8e499` completed successfully and
+produced `vendor_boot-rodin-orangefox-AVB-ENABLED.img` (67,108,864 bytes,
+SHA-256 `75385bad…784c2e`). The image passed local SHA, AVB `NONE`, DTB/wrapper
+byte-identity and recovery-content checks. Those are container/build checks,
+not hardware boot evidence.
 
 ### Reproducibility
 
@@ -277,7 +282,7 @@ OrangeFox payload.
   second-pass loader is the problem, the safer first experiment is to not run
   it, not to patch a vendor module.
 
-## 9. What is still missing before a build
+## 9. What is still missing before a hardware test
 
 1. Active slot and exact installed ROM build revision.
 2. Exact filename/SHA-256 of the last failing image and any bootloader/kernel/
@@ -288,18 +293,18 @@ OrangeFox payload.
 5. A decision on the device-specific patches that are not upstream (DRM
    keep-pipeline, VAB alias, `libprocessgroup_setup`, post-decrypt theme).
 6. A decision on the recovery module path (disabled, or a measured safe subset).
-7. A pinned, recorded `vendor/recovery` commit in the build manifest (the
-   review-time resolution is `428b7583...`, but nothing pins it yet).
+7. ~~A pinned, recorded `vendor/recovery` commit in the build manifest.~~ The
+   workflow pins `428b7583...` and asserts it before building.
 
-The product and packer drafts do not close any of these. They make the build
-input explicit so a failed candidate can be attributed instead of guessed at.
+The product and packer drafts do not close any of these. The successful build
+makes the candidate attributable; it does not resolve these gates.
 
 ## 10. Deliberate next actions
 
 1. ~~Create the OrangeFox product/board files as a draft.~~ Done 2026-11-03:
    `twrp_rodin.mk`, `fox_rodin.mk`, `AndroidProducts.mk` and `vendorsetup.sh`
-   are in the tree, with no unverified runtime feature enabled. They have not
-   been compiled.
+   are in the tree, with no unverified runtime feature enabled. They compiled
+   in run 46431159944.
 2. ~~Add an OrangeFox-shaped repack path.~~ Done: `tools/make-orangefox-vendor-boot.sh`
    keeps the stock platform fragment, DTB/wrapper and AVB footer and verifies
    the final image. Regression tests cover the no-AVB repack, the fstab-shadow
@@ -308,20 +313,22 @@ input explicit so a failed candidate can be attributed instead of guessed at.
    publishes only after the static repack checks pass.~~ Done:
    `.github/workflows/orangefox-build.yml` is dispatch-only, pins the six
    reviewed revisions, defaults to the Avrea 16-vCPU runner with a hosted
-   fallback, and runs the OrangeFox packer before uploading. It has not been
-   dispatched, so no build or artifact exists.
-4. Do not build, flash or publish until the drift above is resolved or the
-   candidate is explicitly labelled a static-only experiment.
+   fallback, and runs the OrangeFox packer before uploading. Run 46431159944
+   completed on commit `cf8e499` and produced the 64 MiB image; it has not been
+   tested on hardware.
+4. Do not flash or treat the artifact as approved until the drift above is
+   resolved or the candidate is explicitly labelled a static-only experiment.
+   The next action is one agreed rollback-capable hardware test.
 
 ## 11. Statement of limits
 
-This review is a source/evidence comparison. It did not build OrangeFox, did
-not compile a recovery, did not run a device, and did not modify any partition.
-The packer regression test repacks the stock baseline with a synthetic recovery
-fragment and checks the container, DTB, bootconfig and footer; that proves the
-container logic, not an OrangeFox runtime. The cloud workflow has not been
-dispatched, so it proves neither compilation nor the packer against a real
-build. `fox_16.0` being the right branch does not make a rodin image boot. The
-static validator, tree checks and ELF closure checks certify only the static
-subset they inspect; they do not certify hardware boot, FBE, touch, display,
-USB or normal Android boot.
+This review began as a source/evidence comparison. It did not run a device and
+did not modify any partition. The packer regression test repacks the stock
+baseline with a synthetic recovery fragment and checks the container, DTB,
+bootconfig and footer; that proves the container logic, not an OrangeFox
+runtime. The cloud workflow compiled a real OrangeFox recovery and the
+resulting image passed local SHA, AVB, DTB and content checks, but the image
+has not run on the device. `fox_16.0` being the right branch does not make a
+rodin image boot. The static validator, tree checks and ELF closure checks
+certify only the static subset they inspect; they do not certify hardware
+boot, FBE, touch, display, USB or normal Android boot.

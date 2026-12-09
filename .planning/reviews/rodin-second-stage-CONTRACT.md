@@ -159,15 +159,23 @@ independent path: it copies the recovery root, refuses a recovery-side
 244-module Global 302 table with `mi_ext`, keeps the DTB/wrapper
 byte-identical, and publishes only after the container and AVB checks pass.
 Three regression tests cover a no-AVB repack, the fstab-shadow refusal and the
-missing-essentials refusal. The AVB-signed path is not exercised locally
-because no host `avbtool` binary exists here; CI must prove it. No test covers
-a real OrangeFox recovery fragment because none has been built.
+missing-essentials refusal.
 
-Still required: pack one LZ4 RECOVERY candidate after G0–G4 review, inspect actual
-size/fragment IDs and bootconfig, validate protected-entry metadata and complete
-startup/ABI/VINTF, and make required-feature failures block publication. The
-current diagnostics flag only gates its ELF subset; legacy non-diagnostic
-outputs do not acquire full runtime validation from this staging change.
+That path has now run end to end on a real build: run 46431159944 produced a
+67,108,864-byte image, recovery fragment 42,283,036 bytes, platform 17,369,432
+bytes, combined 59,652,468 bytes under the 62,000,000-byte guard, DTB/wrapper
+byte-identical, bootconfig unchanged, unsigned AVB NONE footer with the stock
+fingerprint, and `verify_image` success. The downloaded artifact matched its
+SHA-256 `75385bad7241434f1b0207ea19bdcec5f32f171c42491ead24758968ae784c2e`;
+its recovery ramdisk contains the expected entrypoints and exactly seven
+modules. This proves compilation, packing and static container checks, not
+startup or hardware behaviour.
+
+Still required: inspect the packed candidate after G0–G4 review and complete
+startup/ABI/VINTF validation, then make required-feature failures block
+publication. The current diagnostics flag only gates its ELF subset; legacy
+non-diagnostic outputs do not acquire full runtime validation from this staging
+change.
 
 ## After a candidate build, before a hardware test
 

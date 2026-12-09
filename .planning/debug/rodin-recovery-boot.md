@@ -2,7 +2,7 @@
 status: investigating
 trigger: "Latest build hangs at POCO logo; an older CLEAN image boots Android but recovery is black and falls back to Android."
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-09
 ---
 
 ## Symptoms
@@ -18,7 +18,7 @@ updated: 2026-11-02
 hypothesis: Correcting private ELF selection is insufficient while recovery second-stage startup, unmodified SCP/touch modules and generic init_boot baseline/bootloader identity remain unresolved. The supplied generic image has Android 16 payload metadata despite Android 15 AVB properties.
 test: Close the explicit second-stage ownership gates, using actual cached startup/VINTF/TA/dlopen evidence and matching generic init_boot; keep module startup fail-closed.
 expecting: Separate source-confirmed gaps from maintainer reports and unproven hardware root causes. No external patches or region payloads are imported.
-next_action: Confirm whether the supplied custom-looking Android 16 generic / Android 15 Global vendor bundle is installed on the test device; obtain verified init_boot identity, ROM/slot, exact hanging image/checksum and logs. Close G0–G5 before architecture migration, cloud build or hardware test.
+next_action: An OrangeFox candidate now exists (run 46431159944, SHA-256 75385bad7241434f1b0207ea19bdcec5f32f171c42491ead24758968ae784c2e). Complete the packed-image static audit and G1–G4 checks, confirm the active slot/ROM and matching stock rollback, then agree one rollback-capable hardware test. Do not repeat cloud builds, flash variants or force modules before that.
 
 ## Evidence
 
@@ -142,6 +142,11 @@ next_action: Confirm whether the supplied custom-looking Android 16 generic / An
   found: Steps 1–18 succeeded, including the pinned source identity and device-tree install. Compilation then failed with hundreds of `ccache: error: Read-only file system` errors on `out/soong/...` compiles. `CCACHE_DIR` was `$GITHUB_WORKSPACE/.ccache`, outside `out/`; the Soong compile sandbox makes the source tree read-only and only `out/` writable. The outside-sandbox `ccache -M`/`-z` steps had succeeded, masking the problem.
   implication: The image was never produced. The workflow now keeps `CCACHE_DIR` at `$GITHUB_WORKSPACE/OrangeFox/out/ccache`, creates it before `actions/cache/restore`, and measures capacity through the `OrangeFox` symlink. No hardware action; NOT FLASH-READY.
 
+- timestamp: 2026-12-09
+  checked: Avrea run 46431159944 after committing the ccache path fix `cf8e499`.
+  found: The build completed successfully and uploaded one 64 MiB image. The packer reported recovery 42,283,036 bytes, stock platform 17,369,432 bytes (244 modules, `mi_ext`), combined 59,652,468 bytes under the 62,000,000 guard, byte-identical DTB/wrapper, unchanged bootconfig and a verified unsigned AVB NONE footer with the stock fingerprint. The downloaded artifact's SHA-256 is `75385bad7241434f1b0207ea19bdcec5f32f171c42491ead24758968ae784c2e`; the recovery ramdisk has 4,204 files, the expected entrypoints and exactly seven modules.
+  implication: Compilation, packing, AVB container and static content checks now pass on a real OrangeFox build. This does not prove bootloader selection, second-stage startup, display, touch, USB, FBE or normal Android boot. No device operation, flash or partition write occurred. Verdict remains NOT FLASH-READY.
+
 ## Eliminated
 
 - hypothesis: Stock device VINTF fragments under /system are inherently misplaced or require ordinary Android's /vendor layout.
@@ -161,7 +166,7 @@ next_action: Confirm whether the supplied custom-looking Android 16 generic / An
 
 root_cause: Static CLEAN-library ABI mismatch confirmed. Full explanation of latest logo hang and old recovery fallback is not confirmed without device logs.
 fix: Local hardening: embedded RUNPATH, first-selected dependency identity and symbol versions, guest symlink loop rejection, wider core/packaged-service checks, disabled fail-closed module helper, no metadata deleteAllKeys opt-in or automatic flash recommendation. Added disposable build-root/output staging, stale HOS-alias rejection, fstab symlink guard and UBSan trim correction. Disabled community import flags without touching reference cache; matching-dump collection includes regular TAs. Corrected vermagic/size/init/VINTF claims and stale inventory docs. Stock PLATFORM retained; proposed second-stage contract remains unimplemented.
-verification: 46 regression tests pass; project-tree validation passes 105 checks with 0 failures and 5 warnings. Actual cached protobuf and additional vendor ABI/path gaps remain unresolved. Tests use synthetic packaging/dump fixtures, not validated firmware. The OrangeFox workflow exists but has not been dispatched; no cloud artifact from the local hardening exists; hardware testing remains pending. Verdict: NOT FLASH-READY.
+verification: 46 regression tests pass; project-tree validation passes 106 checks with 0 failures and 5 warnings. Actual cached protobuf and additional vendor ABI/path gaps remain unresolved. Tests use synthetic packaging/dump fixtures, not validated firmware. Avrea run 46431159944 produced and statically verified a real image; hardware testing remains pending. Verdict: NOT FLASH-READY.
 files_changed: make-vendor-boot.sh, runtime/collection/ramdisk tools, workflow, device.mk, vendor copy comments, module service/helper, verify-tree.sh, three regression suites, prebuilt/proprietary docs, notes, runtime/port/VINTF/init_boot reviews, contract and debug records.
 
 ## Safety
