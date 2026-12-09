@@ -188,6 +188,16 @@ fastboot flash vendor_boot device/xiaomi/rodin/prebuilt/vendor_boot_stock.img
 * توقيع AVB يبقى بمفتاح AOSP التجريبي: هذا يعني أن الصورة **غير موقَّعة رسمياً**،
   وهو المتوقع لأي recovery غير رسمي.
 
+## الترخيص
+
+هذا المستودع مفتوح المصدر تحت رخصة **Apache License 2.0** — النص الكامل في
+[`LICENSE`](LICENSE)، والاستثناءات في [`NOTICE`](NOTICE).
+
+الرخصة تغطي الشيفرة والأدوات والتوثيق الأصلي في هذا المستودع. ملفات
+`device/xiaomi/rodin/prebuilt/` و`device/xiaomi/rodin/proprietary/` هي
+بيانات/مكتبات من Xiaomi وMediaTek وتبقى تحت شروط أصحابها، ولا يعيد هذا
+المستودع ترخيصها. مكوّنات OrangeFox وTWRP وPBRP وAOSP تحتفظ برخصها الأصلية.
+
 ## الإسناد (مهم قانونياً وأخلاقياً)
 
 قيم العتاد وبنية images مؤكَّدة من دامب الجهاز نفسه. البنية العامة لبناء
@@ -195,6 +205,6 @@ fastboot flash vendor_boot device/xiaomi/rodin/prebuilt/vendor_boot_stock.img
 
 * <https://github.com/woshimaniubi8/orangefox_twrp_device_xiaomi_rodin>
 
-لم أنسخ شيفرته كما هي، لكن qائمة الـ blobs المطلوبة وتقنيات العمل (ramdisk
+لم أنسخ شيفرته كما هي، لكن قائمة الـ blobs المطلوبة وتقنيات العمل (ramdisk
 الأصلي + FBE + اللمس) مبنية على ما وثّقه صاحب ذلك المنفذ. احتفظ بالإسناد إن
 نشرت شجرتك. PBRP نفسه Apache-2.0، وTWRP الذي يبني عليه GPL.

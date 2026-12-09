@@ -52,6 +52,8 @@ required=(
     ".github/workflows/pbrp-build.yml"
     ".github/workflows/orangefox-build.yml"
     ".github/actionlint.yaml"
+    "LICENSE"
+    "NOTICE"
     "README.md"
     "docs/RODIN-NOTES.md"
     "docs/BUILD-AND-FLASH.md"

@@ -1,0 +1,23 @@
+rodin recovery device tree and build tooling
+Copyright 2026 catui0041-alt and contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this repository except in compliance with the License.
+A copy of the License is in the LICENSE file.
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+Third-party material is not relicensed by this NOTICE:
+
+- device/xiaomi/rodin/prebuilt/ and device/xiaomi/rodin/proprietary/ contain
+  firmware images, device-tree blobs and vendor libraries from Xiaomi,
+  MediaTek and their suppliers. They remain subject to their owners' terms and
+  are included only to build a recovery for the corresponding device.
+- Build integration, conventions and patches derived from OrangeFox Recovery,
+  Team Win Recovery Project (TWRP), PitchBlack Recovery Project (PBRP) and the
+  Android Open Source Project remain under their respective licenses.
+- Files carrying an explicit SPDX-License-Identifier follow that header.
