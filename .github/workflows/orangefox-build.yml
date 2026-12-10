@@ -84,7 +84,8 @@ env:
   # Pinned source identity. OrangeFox source is R12.0; `fox_16.0` is the AOSP
   # Android 16 base, not an OrangeFox release number.
   MANIFEST_COMMIT: 64cf55fbad23f7b4677fc0b9ed6bc6e2e2cd8628
-  RECOVERY_COMMIT: 0f7831d3240f4c3925a0b5fd7d2c907ddf8704c2
+  RECOVERY_COMMIT: 2a59df001b3cd201f1bcb7deda1b2ac927216467
+  SYSTEM_VOLD_COMMIT: 0e8ed4048ff19a1d3d1e3bd9c9842229ba315dc9
   BUILD_MAKE_COMMIT: 1bffc0092f671d6fc2bd3604c56ccc30856ce4a6
   BUILD_SOONG_COMMIT: 6dc77879464584ef3f178cae622134ed0bf19e1e
   VENDOR_TWRP_COMMIT: 3e0b71f4d1f624f7ea462507a1b974d80cc65627
@@ -317,10 +318,11 @@ jobs:
             git -C "$path" checkout --detach "$want" >/dev/null
           }
           pin bootable/recovery "${RECOVERY_COMMIT}"
-          pin build/make      "${BUILD_MAKE_COMMIT}"
-          pin build/soong     "${BUILD_SOONG_COMMIT}"
-          pin vendor/twrp     "${VENDOR_TWRP_COMMIT}"
-          pin vendor/recovery "${VENDOR_RECOVERY_COMMIT}"
+          pin system/vold       "${SYSTEM_VOLD_COMMIT}"
+          pin build/make        "${BUILD_MAKE_COMMIT}"
+          pin build/soong       "${BUILD_SOONG_COMMIT}"
+          pin vendor/twrp       "${VENDOR_TWRP_COMMIT}"
+          pin vendor/recovery   "${VENDOR_RECOVERY_COMMIT}"
           check() {
             local path="$1" want="$2" got
             got="$(git -C "$path" rev-parse HEAD)"
@@ -332,10 +334,11 @@ jobs:
           }
           check .repo/manifests  "${MANIFEST_COMMIT}"
           check bootable/recovery "${RECOVERY_COMMIT}"
-          check build/make      "${BUILD_MAKE_COMMIT}"
-          check build/soong     "${BUILD_SOONG_COMMIT}"
-          check vendor/twrp     "${VENDOR_TWRP_COMMIT}"
-          check vendor/recovery "${VENDOR_RECOVERY_COMMIT}"
+          check system/vold       "${SYSTEM_VOLD_COMMIT}"
+          check build/make        "${BUILD_MAKE_COMMIT}"
+          check build/soong       "${BUILD_SOONG_COMMIT}"
+          check vendor/twrp       "${VENDOR_TWRP_COMMIT}"
+          check vendor/recovery   "${VENDOR_RECOVERY_COMMIT}"
           # The release identity is a source fact, not a guess.
           grep -q 'FOX_INTERNAL_RELEASE := R12.0' bootable/recovery/orangefox.mk
           echo "OrangeFox source identity verified (R12.0, fox_16.0)"

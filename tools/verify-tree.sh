@@ -326,7 +326,8 @@ fi
 ofox_missing=""
 for needle in \
     "MANIFEST_COMMIT: 64cf55fbad23f7b4677fc0b9ed6bc6e2e2cd8628" \
-    "RECOVERY_COMMIT: 0f7831d3240f4c3925a0b5fd7d2c907ddf8704c2" \
+    "RECOVERY_COMMIT: 2a59df001b3cd201f1bcb7deda1b2ac927216467" \
+    "SYSTEM_VOLD_COMMIT: 0e8ed4048ff19a1d3d1e3bd9c9842229ba315dc9" \
     "VENDOR_RECOVERY_COMMIT: 428b7583b2a94df82d4031ebcc4729f847b684b5" \
     "lunch twrp_rodin-bp2a-eng" \
     "vendorbootimage" \
