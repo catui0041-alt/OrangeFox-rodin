@@ -14,6 +14,14 @@ import subprocess
 import tempfile
 
 RUNPATH = "/system/lib64/pbrp:/system/lib64:/vendor/lib64/hw:/vendor/lib64"
+# Firmware-built blobs: the firmware's own libraries first, PBRP's only as a
+# fallback for names the firmware does not carry.
+VENDOR_RUNPATH = "/system/lib64:/vendor/lib64/hw:/vendor/lib64:/system/lib64/pbrp"
+# The touch service also owns a private directory for its dependency libraries.
+TOUCH_RUNPATH = "/system/lib64/rodin-touch:" + VENDOR_RUNPATH
+TOUCH_SERVICE = "system/bin/vendor.xiaomi.hw.touchfeature-service-recovery"
+# Vendor libraries that the copy rules install under system/lib64.
+VENDOR_LIBRARIES = ("ese_weaver.nxp.so", "libjc_keymint_transport.nxp.so", "libteecli.so")
 REQUIRED_LIBRARIES = (
     "libc.so", "libc++.so", "libcutils.so", "libfs_mgr.so",
     "libprotobuf-cpp-lite.so",
@@ -21,7 +29,7 @@ REQUIRED_LIBRARIES = (
 IMPORT = "import /init.recovery.pbrp-runtime.rc"
 
 
-def patch_elf_runtime(path):
+def patch_elf_runtime(path, runpath=RUNPATH):
     """Patch only regular AArch64 ELF files in a disposable staging root."""
     if path.is_symlink() or not path.is_file():
         return False
@@ -41,8 +49,27 @@ def patch_elf_runtime(path):
         raise ValueError("unsupported recovery ELF architecture: " + str(path))
     if "(NULL)" not in dynamic:
         raise ValueError("cannot inspect recovery ELF dynamic section: " + str(path))
-    subprocess.run(["patchelf", "--set-rpath", RUNPATH, str(path)], check=True)
+    subprocess.run(["patchelf", "--set-rpath", runpath, str(path)], check=True)
     return True
+
+
+def runpath_for(relative):
+    """Pick the search order for one file, by its path inside the recovery root.
+
+    The firmware-built vendor blobs and the touch service import Android 15
+    runtime symbols, so they look in the firmware's /system/lib64 first and
+    fall back to the private PBRP libraries only for names the firmware does
+    not ship. Everything else, including recovery itself, keeps RUNPATH.
+    """
+    relative = Path(relative).as_posix()
+    name = relative.rsplit("/", 1)[-1]
+    if (relative == TOUCH_SERVICE
+            or relative.startswith("system/lib64/rodin-touch/")):
+        return TOUCH_RUNPATH
+    if (relative.startswith(("vendor/bin/", "vendor/lib64/"))
+            or (relative.startswith("system/lib64/") and name in VENDOR_LIBRARIES)):
+        return VENDOR_RUNPATH
+    return RUNPATH
 
 
 def patch_retained_runtime(root):
@@ -57,7 +84,8 @@ def patch_retained_runtime(root):
         path = root / directory
         if path.exists():
             for file in sorted(path.rglob("*")):
-                count += patch_elf_runtime(file)
+                relative = file.relative_to(root).as_posix()
+                count += patch_elf_runtime(file, runpath_for(relative))
     return count
 
 

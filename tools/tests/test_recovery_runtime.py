@@ -110,6 +110,39 @@ class StagingTests(unittest.TestCase):
             self.assertTrue(isolate.patch_elf_runtime(path))
         run.assert_called_once_with(["patchelf", "--set-rpath", isolate.RUNPATH, str(path)], check=True)
 
+    def test_firmware_built_blobs_search_the_firmware_runtime_first(self):
+        for relative in ("vendor/bin/hw/android.hardware.security.keymint@3.0-service.mitee",
+                         "vendor/lib64/libmemunreachable.so",
+                         "system/lib64/ese_weaver.nxp.so",
+                         "system/lib64/pbrp/libjc_keymint_transport.nxp.so"):
+            runpath = isolate.runpath_for(relative).split(":")
+            self.assertLess(runpath.index("/system/lib64"), runpath.index("/system/lib64/pbrp"), relative)
+
+    def test_touch_service_and_its_libraries_use_the_private_touch_directory(self):
+        for relative in (isolate.TOUCH_SERVICE, "system/lib64/rodin-touch/libmisight.so"):
+            runpath = isolate.runpath_for(relative).split(":")
+            self.assertEqual(runpath[0], "/system/lib64/rodin-touch", relative)
+            self.assertLess(runpath.index("/system/lib64"), runpath.index("/system/lib64/pbrp"), relative)
+
+    def test_recovery_and_pbrp_libraries_keep_the_private_runtime_first(self):
+        for relative in ("system/bin/recovery", "system/bin/adbd", "system/lib64/pbrp/libfs_mgr.so",
+                         "system/lib64/libfs_mgr.so"):
+            self.assertEqual(isolate.runpath_for(relative), isolate.RUNPATH, relative)
+
+    def test_patching_applies_the_group_runpath_to_each_file(self):
+        isolate.prepare(self.root)
+        (self.root / "system/bin/init").unlink()
+        (self.root / "vendor/bin").mkdir(parents=True)
+        (self.root / "vendor/bin/tee-supplicant").write_bytes(b"blob")
+        (self.root / isolate.TOUCH_SERVICE).write_bytes(b"touch")
+        with patch.object(isolate, "patch_elf_runtime", return_value=True) as patch_elf:
+            isolate.patch_retained_runtime(self.root)
+        used = {call.args[0].relative_to(self.root).as_posix(): call.args[1]
+                for call in patch_elf.call_args_list}
+        self.assertEqual(used["system/bin/recovery"], isolate.RUNPATH)
+        self.assertEqual(used["vendor/bin/tee-supplicant"], isolate.VENDOR_RUNPATH)
+        self.assertEqual(used[isolate.TOUCH_SERVICE], isolate.TOUCH_RUNPATH)
+
     def test_unsupported_elf_architecture_fails_closed(self):
         path = self.root / "system/bin/recovery"
         path.write_bytes(b"\x7fELF\x01\x01" + b"\x00" * 14)
@@ -154,6 +187,18 @@ class StagingTests(unittest.TestCase):
 
 
 class SafetyTests(unittest.TestCase):
+    def test_blob_rules_install_libtrusty_and_keep_touch_libraries_on_a_search_path(self):
+        blobs = (TOOLS.parent / "proprietary/vendor-blobs.mk").read_text()
+        copied = blobs.split("RODIN_BLOB_PATHS :=", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("vendor/lib64/libtrusty.so", copied)
+        # touch/lib64 is outside every RUNPATH; nothing may be installed there.
+        self.assertNotIn("touch/lib64/", copied)
+        remap = blobs.split("RODIN_BLOB_REMAP :=", 1)[1].split("\n\n", 1)[0]
+        for line in remap.replace("\\\n", " ").split():
+            source, _, dest = line.partition(":")
+            if source.startswith("touch/lib64/"):
+                self.assertTrue(dest.startswith("recovery/root/system/lib64/rodin-touch/"), line)
+
     def test_packer_does_not_trim_the_secure_element_ubsan_dependency(self):
         packer = (TOOLS / "make-vendor-boot.sh").read_text()
         trim = packer.split('RECOVERY_TRIM_PATHS="', 1)[1].split('"', 1)[0].split()

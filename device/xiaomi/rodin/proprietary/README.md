@@ -35,11 +35,15 @@ The synthetic collector tests do not import real firmware or community binaries.
   historical startup graph. Do not activate them with guessed labels/permissions.
 * TouchReport contains absolute `/odm/lib64` dlopen paths, while the copy rules
   install its libraries under `/system/lib64/rodin-touch`. Embedded RUNPATH does
-  not rewrite an absolute dlopen request; `touch/lib64` is also outside the
-  current private-runtime search path.
-* Cached KeyMint/Weaver still lack `libtrusty.so`/`android.system.suspend-V1-ndk.so`
-  respectively, and vendor C++ ABI requirements remain unresolved. This describes
-  an older actual cpio, not a newly built candidate or every file in this folder.
+  not rewrite an absolute dlopen request. The touch service's own dependency
+  libraries are now installed in that same directory, which its RUNPATH names.
+* KeyMint's `libtrusty.so` is now copied from `vendor/lib64`, and the
+  firmware-built TEE blobs search the firmware's `/system/lib64` before PBRP's
+  Android 14 copies (their C++ imports need the firmware libc++). Weaver still
+  needs the firmware's `libhardware_legacy.so` and
+  `android.system.suspend-V1-ndk.so`: they are not in this folder, the rules for
+  them are guarded, and `tools/collect-blobs.sh --from-dump <matching dump>`
+  supplies them. Until then the isolated candidate fails its closure check.
 * Three TAs at `/vendor/mitee/ta` do not certify complete UUID coverage, signed-TA
   acceptance, rollback state or persistent-store access. Preserve original MiTEE
   paths; never redirect/reset secure storage just to make a startup check pass.

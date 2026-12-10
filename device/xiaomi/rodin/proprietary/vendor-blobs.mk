@@ -31,15 +31,9 @@ RODIN_BLOB_PATHS := \
     vendor/lib64/libclang_rt.ubsan_standalone-aarch64-android.so \
     vendor/lib64/libmemunreachable.so \
     vendor/lib64/libmigpese@2.0.so \
+    vendor/lib64/libtrusty.so \
     vendor/lib64/vendor.xiaomi.hardware.aidl.mtdservice-V1-ndk.so \
-    vendor/etc/hal_uuid_map_rodin.xml \
-    touch/lib64/android.frameworks.sensorservice-V1-ndk.so \
-    touch/lib64/android.hardware.common-V2-ndk.so \
-    touch/lib64/android.hardware.common.fmq-V1-ndk.so \
-    touch/lib64/android.hardware.sensors-V2-ndk.so \
-    touch/lib64/libc++.so \
-    touch/lib64/libmisight.so \
-    touch/lib64/vendor.xiaomi.hw.touchfeature-V1-ndk.so
+    vendor/etc/hal_uuid_map_rodin.xml
 
 # 1:1 copies (blob keeps its relative path inside the recovery ramdisk).
 PRODUCT_COPY_FILES += $(foreach f,$(RODIN_BLOB_PATHS),\
@@ -63,6 +57,14 @@ PRODUCT_COPY_FILES += $(foreach f,$(RODIN_BLOB_PATHS),\
 # odm mount does), never to recovery/root/odm/**.
 RODIN_BLOB_REMAP := \
     odm/bin/hw/vendor.xiaomi.hw.touchfeature-service-recovery:recovery/root/system/bin/vendor.xiaomi.hw.touchfeature-service-recovery \
+    touch/lib64/android.frameworks.sensorservice-V1-ndk.so:recovery/root/system/lib64/rodin-touch/android.frameworks.sensorservice-V1-ndk.so \
+    touch/lib64/android.hardware.common-V2-ndk.so:recovery/root/system/lib64/rodin-touch/android.hardware.common-V2-ndk.so \
+    touch/lib64/android.hardware.common.fmq-V1-ndk.so:recovery/root/system/lib64/rodin-touch/android.hardware.common.fmq-V1-ndk.so \
+    touch/lib64/android.hardware.sensors-V2-ndk.so:recovery/root/system/lib64/rodin-touch/android.hardware.sensors-V2-ndk.so \
+    touch/lib64/libmisight.so:recovery/root/system/lib64/rodin-touch/libmisight.so \
+    touch/lib64/vendor.xiaomi.hw.touchfeature-V1-ndk.so:recovery/root/system/lib64/rodin-touch/vendor.xiaomi.hw.touchfeature-V1-ndk.so \
+    system/lib64/libhardware_legacy.so:recovery/root/vendor/lib64/libhardware_legacy.so \
+    system/lib64/android.system.suspend-V1-ndk.so:recovery/root/vendor/lib64/android.system.suspend-V1-ndk.so \
     odm/lib64/libtensorflowlite_touch_c.so:recovery/root/system/lib64/rodin-touch/libtensorflowlite_touch_c.so \
     odm/firmware/rodin_gtp_thp_config.ini:recovery/root/system/etc/rodin-touch/rodin_gtp_thp_config.ini \
     odm/firmware/rodin_gtp_thp_config_vendor.ini:recovery/root/system/etc/rodin-touch/rodin_gtp_thp_config_vendor.ini \
