@@ -1,12 +1,31 @@
-# Packages the recovery-only modules into the vendor_boot image.
-# Only present when prebuilt/modules contains at least one .ko file.
-# Blocked pending recovery-specific SCP/touch validation. Importing this file
-# must not let class_start launch the unverified module loader.
+# Recovery kernel module, touch service, and haptics orchestration for rodin.
+# Services stay disabled so class_start cannot trigger them out of order;
+# init.recovery.mt6899.rc drives their exact startup sequence.
 
-service rodin_recovery_modules /system/bin/load-touch-modules.sh
+service rodin_recovery_modules /system/bin/load-touch-modules.sh load
     disabled
-    class late_start
-    user root
-    group root
-    seclabel u:r:recovery:s0
     oneshot
+    user root
+    group root input system
+    seclabel u:r:recovery:s0
+
+service rodin_touchfeature /system/bin/vendor.xiaomi.hw.touchfeature-service-recovery
+    disabled
+    user root
+    group root input system
+    setenv LD_LIBRARY_PATH /system/lib64/rodin-touch:/system/lib64:/vendor/lib64:/odm/lib64
+    seclabel u:r:recovery:s0
+
+service rodin_touch_wait /system/bin/load-touch-modules.sh wait-touch
+    disabled
+    oneshot
+    user root
+    group root input system
+    seclabel u:r:recovery:s0
+
+service rodin_haptics_loader /system/bin/load-touch-modules.sh haptics
+    disabled
+    oneshot
+    user root
+    group root input system
+    seclabel u:r:recovery:s0

@@ -213,17 +213,92 @@ class SafetyTests(unittest.TestCase):
         service = (TOOLS.parent / "recovery/root/init.recovery.rodin-modules.rc").read_text()
         self.assertIn("    disabled\n", service)
 
-    def test_unverified_module_loader_fails_closed_even_when_invoked_manually(self):
+    def test_smart_module_loader_orders_touch_se_and_delayed_haptics(self):
         loader = TOOLS.parent / "recovery/root/system/bin/load-touch-modules.sh"
-        self.assertNotIn('insmod "', loader.read_text())
         with tempfile.TemporaryDirectory() as work:
-            log = Path(work) / "module.log"
-            result = subprocess.run(["sh", str(loader)], capture_output=True, text=True,
-                                    env={**os.environ, "RODIN_MODULE_LOG": str(log)})
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("module loading is blocked", result.stderr)
-            self.assertIn("BLOCKED: SCP/touch prerequisites", log.read_text())
-            self.assertIn("No recovery-only modules were loaded", log.read_text())
+            work_path = Path(work)
+            mod_dir = work_path / "mods"
+            mod_dir.mkdir()
+            for mod in (
+                "xiaomi_touch_rodin",
+                "scp",
+                "goodix_core_rodin",
+                "focaltech_touch_rodin",
+                "nxp_i2c",
+                "p73",
+                "si_haptic",
+            ):
+                (mod_dir / f"{mod}.ko").write_bytes(b"fake-ko")
+            proc_mods = work_path / "proc_modules"
+            proc_mods.write_text("scp 1234 0 - Live 0x0\n")
+            import shutil
+            sh_bin = shutil.which("sh") or "/bin/sh"
+            recorded = work_path / "insmod.calls"
+            fake_insmod = work_path / "fake_insmod.sh"
+            fake_insmod.write_text(
+                f"#!{sh_bin}\necho \"$1\" >> \"{recorded}\"\n"
+            )
+            fake_insmod.chmod(0o755)
+            props = work_path / "props.calls"
+            fake_setprop = work_path / "fake_setprop.sh"
+            fake_setprop.write_text(
+                f"#!{sh_bin}\necho \"$1=$2\" >> \"{props}\"\n"
+            )
+            fake_setprop.chmod(0o755)
+            log = work_path / "diag.log"
+            env = {
+                **os.environ,
+                "RODIN_MODULE_LOG": str(log),
+                "RODIN_PROC_MODULES": str(proc_mods),
+                "RODIN_MODULE_DIRS": str(mod_dir),
+                "RODIN_INSMOD": str(fake_insmod),
+                "RODIN_SETPROP": str(fake_setprop),
+                "RODIN_KVER": "6.6.142-custom",
+            }
+            res_load = subprocess.run(["sh", str(loader), "load"], capture_output=True, text=True, env=env)
+            self.assertEqual(res_load.returncode, 0, res_load.stderr)
+            calls = [Path(line).name for line in recorded.read_text().splitlines()]
+            # scp was already in /proc/modules and must be skipped; si_haptic is deferred to haptics mode.
+            self.assertEqual(
+                calls,
+                [
+                    "xiaomi_touch_rodin.ko",
+                    "goodix_core_rodin.ko",
+                    "focaltech_touch_rodin.ko",
+                    "nxp_i2c.ko",
+                    "p73.ko",
+                ],
+            )
+            self.assertIn("vendor.rodin.modules.ready=1", props.read_text())
+
+            res_haptics = subprocess.run(["sh", str(loader), "haptics"], capture_output=True, text=True, env=env)
+            self.assertEqual(res_haptics.returncode, 0, res_haptics.stderr)
+            all_calls = [Path(line).name for line in recorded.read_text().splitlines()]
+            self.assertEqual(all_calls[-1], "si_haptic.ko")
+            self.assertIn("vendor.rodin.haptics.ready=1", props.read_text())
+
+    def test_mitee_rc_mounts_persist_ro_and_stages_services_after_tee_supplicant(self):
+        mitee = (TOOLS.parent / "recovery/root/init.recovery.mitee.rc").read_text()
+        self.assertIn("mount ext4 /dev/block/by-name/persist /mnt/vendor/persist ro", mitee)
+        self.assertIn("on property:init.svc.rodin_tee_supplicant=running", mitee)
+        self.assertIn("start rodin_keymint_mitee", mitee)
+        self.assertIn("start rodin_weaver_nxp", mitee)
+
+    def test_strip_fstab_avb_removes_only_avb_flags_and_preserves_mi_ext(self):
+        import strip_fstab_avb as sfa
+
+        sample = (
+            "# comment\n"
+            "system /system erofs ro wait,slotselect,avb=vbmeta_system,logical,first_stage_mount,avb_keys=/avb/q-gsi.avbpubkey\n"
+            "mi_ext /mnt/vendor/mi_ext erofs ro wait,slotselect,avb=vbmeta_vendor,logical,first_stage_mount\n"
+            "/dev/block/by-name/userdata /data f2fs rw latemount,wait,check,fileencryption=aes-256-xts\n"
+        )
+        stripped, removed = sfa.strip_avb_flags_from_fstab(sample)
+        self.assertEqual(removed, 3)
+        self.assertIn("mi_ext /mnt/vendor/mi_ext erofs ro wait,slotselect,logical,first_stage_mount\n", stripped)
+        self.assertNotIn("avb=", stripped)
+        self.assertNotIn("avb_keys=", stripped)
+        self.assertIn("fileencryption=aes-256-xts", stripped)
 
     def test_tree_verifier_does_not_claim_revision_difference_proves_rejection(self):
         verifier = (TOOLS.parents[3] / "tools/verify-tree.sh").read_text()

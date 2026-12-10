@@ -1,16 +1,52 @@
-# Recovery init additions for rodin (MediaTek MT6899).
+# Recovery init orchestration for Xiaomi rodin (MediaTek MT6899).
 #
-# The USB properties below are the ones the stock recovery ramdisk sets, read
-# from this device's own vendor_boot: without them adb/fastbootd do not come up
-# in recovery. Everything else stays minimal on purpose, because a mistake here
-# is a boot failure rather than a cosmetic bug.
+# Sets up mountpoints, odm touch library/config symlinks, USB ConfigFS,
+# ordered touch/SE module loading, delayed haptics probing, and MiTEE crypto.
+
+import /init.recovery.rodin-modules.rc
+import /init.recovery.mitee.rc
+
+on early-init
+    setprop vendor.rodin.touch.ready 0
+    setprop vendor.rodin.haptics.ready 0
+    mkdir /data 0771 system system
+    mkdir /metadata 0771 system system
+    mkdir /mnt/vendor 0755 root system
+    mkdir /mnt/vendor/persist 0771 root system
+    mkdir /mnt/vendor/nvdata 0771 root system
+    mkdir /mnt/vendor/nvcfg 0771 root system
+    mkdir /mnt/vendor/protect_f 0771 root system
+    mkdir /mnt/vendor/protect_s 0771 root system
+    mkdir /mnt/vendor/mi_ext 0755 root system
+
+    # Expose touch libraries and THP configs where vendor.xiaomi.hw.touchfeature
+    # resolves /odm/{lib64,firmware} -> /vendor/odm/{lib64,firmware}.
+    mkdir /vendor/odm 0755 root root
+    mkdir /vendor/odm/lib64 0755 root root
+    mkdir /vendor/odm/firmware 0755 root root
+    symlink /system/lib64/rodin-touch/libtouchreport.so /vendor/odm/lib64/libtouchreport.so
+    symlink /system/lib64/rodin-touch/libtouchreport_alg_goodix.so /vendor/odm/lib64/libtouchreport_alg_goodix.so
+    symlink /system/lib64/rodin-touch/libtouchreport_alg_fts.so /vendor/odm/lib64/libtouchreport_alg_fts.so
+    symlink /system/lib64/rodin-touch/libtouchreport_hal.so /vendor/odm/lib64/libtouchreport_hal.so
+    symlink /system/lib64/rodin-touch/libtouchreport_sensor.so /vendor/odm/lib64/libtouchreport_sensor.so
+    symlink /system/lib64/rodin-touch/libtensorflowlite_touch_c.so /vendor/odm/lib64/libtensorflowlite_touch_c.so
+    symlink /system/etc/rodin-touch/rodin_gtp_thp_config.ini /vendor/odm/firmware/rodin_gtp_thp_config.ini
+    symlink /system/etc/rodin-touch/rodin_gtp_thp_config_vendor.ini /vendor/odm/firmware/rodin_gtp_thp_config_vendor.ini
 
 on init
+    setprop sys.usb.ffs.aio_compat 1
     setprop sys.usb.configfs 1
     setprop sys.usb.controller "11201000.usb0"
 
-on early-init
-    mkdir /data 0771 system system
+on early-boot
+    exec_start rodin_recovery_modules
+    start rodin_touchfeature
+    exec_start rodin_touch_wait
+
+# Load si_haptic.ko only after touch startup completes so haptics probing never
+# competes with display/touch panel initialization.
+on property:vendor.rodin.touch.ready=1
+    start rodin_haptics_loader
 
 on boot
     mkdir /tmp 0777 root root

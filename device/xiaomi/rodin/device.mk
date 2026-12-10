@@ -29,13 +29,14 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.virtual_ab.enabled=true \
     ro.virtual_ab.userspace.snapshots.enabled=true \
     ro.virtual_ab.compression.enabled=true \
+    ro.virtual_ab.io_uring.enabled=true \
     ro.crypto.metadata_init_delete_all_keys.enabled=false \
     ro.crypto.volume.filenames_mode=aes-256-cts \
     ro.recovery.usb.vid=18D1 \
     ro.recovery.usb.adb.pid=D001 \
     ro.recovery.usb.fastboot.pid=4EE0
 
-# Packages that exist in a plain PBRP/Android tree and are needed by a
+# Packages that exist in a plain OrangeFox/Android tree and are needed by a
 # dynamic-partition, virtual-A/B recovery.
 PRODUCT_PACKAGES += \
     bootctl \
@@ -68,6 +69,7 @@ RODIN_RECOVERY_ETC := $(DEVICE_PATH)/recovery/root/system/etc
 
 PRODUCT_COPY_FILES += \
     $(DEVICE_PATH)/recovery/root/init.recovery.mt6899.rc:recovery/root/init.recovery.mt6899.rc \
+    $(DEVICE_PATH)/recovery/root/init.recovery.mitee.rc:recovery/root/init.recovery.mitee.rc \
     $(RODIN_RECOVERY_ETC)/recovery.fstab:recovery/root/system/etc/recovery.fstab \
     $(RODIN_RECOVERY_ETC)/twrp.flags:recovery/root/system/etc/twrp.flags
 

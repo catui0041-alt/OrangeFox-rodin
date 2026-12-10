@@ -65,6 +65,8 @@ RODIN_BLOB_REMAP := \
     touch/lib64/vendor.xiaomi.hw.touchfeature-V1-ndk.so:recovery/root/system/lib64/rodin-touch/vendor.xiaomi.hw.touchfeature-V1-ndk.so \
     system/lib64/libhardware_legacy.so:recovery/root/vendor/lib64/libhardware_legacy.so \
     system/lib64/android.system.suspend-V1-ndk.so:recovery/root/vendor/lib64/android.system.suspend-V1-ndk.so \
+    system/lib64/libaconfig_storage_read_api_cc.so:recovery/root/vendor/lib64/libaconfig_storage_read_api_cc.so \
+    system/lib64/server_configurable_flags.so:recovery/root/vendor/lib64/server_configurable_flags.so \
     odm/lib64/libtensorflowlite_touch_c.so:recovery/root/system/lib64/rodin-touch/libtensorflowlite_touch_c.so \
     odm/firmware/rodin_gtp_thp_config.ini:recovery/root/system/etc/rodin-touch/rodin_gtp_thp_config.ini \
     odm/firmware/rodin_gtp_thp_config_vendor.ini:recovery/root/system/etc/rodin-touch/rodin_gtp_thp_config_vendor.ini \

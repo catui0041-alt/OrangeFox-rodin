@@ -449,11 +449,16 @@ jobs:
           export TMPDIR="$GITHUB_WORKSPACE/ofox-work"
           install -d "$TMPDIR"
           flags=""
-          if [ "${{ inputs.sign_image }}" = "false" ]; then flags="$flags --no-avb"; fi
+          if [ "${{ inputs.sign_image }}" = "false" ]; then
+            flags="$flags --no-avb --strip-avb-fstab"
+          else
+            flags="$flags --both-avb"
+          fi
           if [ "${{ inputs.keep_work }}" = "true" ]; then flags="$flags --keep-work"; fi
           # Run through bash: the device tree is committed from a phone
           # filesystem with no executable bit to preserve. The packer copies the
           # recovery root, keeps the stock platform/DTB/footer, and publishes
+          # both AVB-ENABLED and AVB-DISABLED (stripped first-stage AVB) images
           # only after every check passes.
           bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh $flags \
             --out-dir "out/target/product/rodin" \
@@ -464,21 +469,26 @@ jobs:
         working-directory: ${{ env.FOX_TOP }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.sign_image }}" = "false" ]; then
-            image="out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-DISABLED.img"
-          else
-            image="out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-ENABLED.img"
+          images=(
+            "out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-DISABLED.img"
+          )
+          if [ "${{ inputs.sign_image }}" != "false" ]; then
+            images=(
+              "out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-ENABLED.img"
+              "out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-DISABLED.img"
+            )
           fi
-          test -f "$image"
-          test "$(stat -c %s "$image")" -eq 67108864
-          test -f "${image}.sha256"
-          ( cd "$(dirname "$image")" && sha256sum --check --strict "$(basename "$image").sha256" )
-          python3 "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/vendor_boot_tool.py" info "$image"
+          for image in "${images[@]}"; do
+            test -f "$image"
+            test "$(stat -c %s "$image")" -eq 67108864
+            test -f "${image}.sha256"
+            ( cd "$(dirname "$image")" && sha256sum --check --strict "$(basename "$image").sha256" )
+            python3 "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/vendor_boot_tool.py" info "$image"
+          done
           avbtool="out/host/linux-x86/bin/avbtool"
           if [ "${{ inputs.sign_image }}" != "false" ]; then
             test -x "$avbtool"
-            # avbtool resolves a hash descriptor's image name in the directory
-            # of the image it is handed, so verify a copy named vendor_boot.img.
+            image="out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-ENABLED.img"
             verify_dir="$(mktemp -d)"
             cp -f "$image" "$verify_dir/vendor_boot.img"
             "$avbtool" verify_image --image "$verify_dir/vendor_boot.img"
@@ -496,6 +506,10 @@ jobs:
           install -d "$GITHUB_WORKSPACE/artifacts"
           cp -f "$FOX_TOP/out/target/product/rodin"/vendor_boot-rodin-orangefox-*.img* \
             "$GITHUB_WORKSPACE/artifacts/"
+          if [ -f "$FOX_TOP/out/target/product/rodin/RODIN-ORANGEFOX-SHA256SUMS.txt" ]; then
+            cp -f "$FOX_TOP/out/target/product/rodin/RODIN-ORANGEFOX-SHA256SUMS.txt" \
+              "$GITHUB_WORKSPACE/artifacts/"
+          fi
           {
             echo "OrangeFox R12.0 / fox_16.0 build for rodin"
             echo "- device tree commit: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
