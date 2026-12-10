@@ -1,5 +1,5 @@
 #
-# Recovery board configuration — PBRP and OrangeFox
+# Recovery board configuration — OrangeFox
 # Device: POCO X7 Pro / Redmi Turbo 4 (rodin), MediaTek MT6899
 #
 # Every numeric value below was read from the device's own stock firmware
@@ -8,8 +8,7 @@
 # See docs/RODIN-NOTES.md for the provenance of each group of values.
 #
 # The OrangeFox-only board flags live in fox_rodin.mk, included at the end;
-# the PBRP product is still pb_rodin.mk and the OrangeFox product is
-# twrp_rodin.mk. Neither product imports the other's prebuilts or patches.
+# the OrangeFox product is twrp_rodin.mk.
 #
 # SPDX-License-Identifier: Apache-2.0
 #

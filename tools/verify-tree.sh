@@ -30,7 +30,6 @@ note "required files"
 required=(
     "device/xiaomi/rodin/BoardConfig.mk"
     "device/xiaomi/rodin/device.mk"
-    "device/xiaomi/rodin/pb_rodin.mk"
     "device/xiaomi/rodin/twrp_rodin.mk"
     "device/xiaomi/rodin/fox_rodin.mk"
     "device/xiaomi/rodin/AndroidProducts.mk"
@@ -49,7 +48,6 @@ required=(
     "device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh"
     "device/xiaomi/rodin/prebuilt/README.md"
     "tools/setup-swap.sh"
-    ".github/workflows/pbrp-build.yml"
     ".github/workflows/orangefox-build.yml"
     ".github/actionlint.yaml"
     "LICENSE"
@@ -221,8 +219,6 @@ else
     fi
 fi
 
-note "workflow YAML"
-workflow="${REPO_DIR}/.github/workflows/pbrp-build.yml"
 # Any interpreter with PyYAML will do; Termux ships it under `python` while
 # `python3` may be a bare system interpreter.
 YAML_PY=""
@@ -232,23 +228,6 @@ for candidate in python3 python; do
         break
     fi
 done
-if [[ -n "${YAML_PY}" ]]; then
-    if "${YAML_PY}" - "${workflow}" <<'PY'
-import sys, yaml
-with open(sys.argv[1]) as fh:
-    data = yaml.safe_load(fh)
-assert isinstance(data, dict) and "jobs" in data, "workflow has no jobs"
-assert "build" in data["jobs"], "workflow has no build job"
-steps = data["jobs"]["build"]["steps"]
-assert any(s.get("uses", "").startswith("actions/upload-artifact") for s in steps), \
-    "no artifact upload step"
-PY
-    then pass "workflow parses and has a build job with an artifact upload"
-    else fail "workflow YAML problem"
-    fi
-else
-    echo "  skip  no interpreter with PyYAML found (pip install pyyaml to enable this check)"
-fi
 
 note "OrangeFox workflow"
 ofox_workflow="${REPO_DIR}/.github/workflows/orangefox-build.yml"
@@ -862,8 +841,7 @@ else
             [[ -z "${mode}" ]] && continue
             [[ "${mode}" == "100755" ]] || direct_bad="${direct_bad} ${token}"
         done < <(tr ';|&(' '\n' <<< "${line}")
-    done < <(cat "${REPO_DIR}/.github/workflows/pbrp-build.yml" \
-                  "${REPO_DIR}/.github/workflows/orangefox-build.yml")
+    done < <(cat "${REPO_DIR}/.github/workflows/orangefox-build.yml")
     if [[ -z "${direct_bad}" ]]; then
         pass "every script the workflows execute directly is committed 100755"
     else
@@ -921,7 +899,7 @@ if [[ -s "${stock_image}" ]] &&
         fail "the stock prebuilt is not the global MIXM image: ${stock_fp}"
     fi
     region_bad=""
-    for product in pb_rodin.mk twrp_rodin.mk; do
+    for product in twrp_rodin.mk; do
         if grep -vE '^[[:space:]]*#' "${DEVICE_DIR}/${product}" 2>/dev/null | grep -q 'WOJCNXM'; then
             region_bad="${region_bad} ${product}"
         fi
