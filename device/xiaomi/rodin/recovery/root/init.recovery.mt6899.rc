@@ -37,6 +37,9 @@ on early-init
 
 on init
     setprop sys.usb.ffs.aio_compat 1
+    # Let the platform recovery init.rc own ConfigFS/FunctionFS gadget setup.
+    # Must be set here: the platform early-init action resets it to 0.
+    setprop sys.usb.configfs 1
     setprop sys.usb.controller "11201000.usb0"
 
 # `exec_start` oneshot services block the init action queue, so `boot` (and

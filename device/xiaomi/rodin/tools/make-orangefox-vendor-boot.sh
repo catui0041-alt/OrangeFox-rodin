@@ -10,7 +10,9 @@
 #     (prebuilt/vendor_ramdisk00, every file preserved; recompressed to zstd
 #     only to fit the partition)
 #   * the stock board DTB and its MediaTek wrapper
-#     (prebuilt/dtb/mt6899-rodin.dtb plus the wrapper from the stock image)
+#     (prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped, copied and patched only to
+#     remove mediatek,usb-offload from xHCI so recovery USB/ADB can enumerate;
+#     the stock prebuilt file is never modified)
 #   * an unsigned AVB hash footer with the stock vendor_boot fingerprint
 #
 # The recovery fragment is the only new payload. It is packed with LZ4 legacy,
@@ -48,7 +50,7 @@ PRODUCT_OUT="${ANDROID_PRODUCT_OUT:-${OUT}/target/product/rodin}"
 RECOVERY_ROOT="${RECOVERY_ROOT:-${PRODUCT_OUT}/recovery/root}"
 STOCK_IMAGE="${DEVICE_DIR}/prebuilt/vendor_boot_stock.img"
 PLATFORM_RAMDISK="${DEVICE_DIR}/prebuilt/vendor_ramdisk00"
-DTB="${DEVICE_DIR}/prebuilt/dtb/mt6899-rodin.dtb"
+DTB="${DEVICE_DIR}/prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped"
 OUT_DIR_IMAGES="${PRODUCT_OUT}"
 SIGN=1
 STRIP_AVB_FSTAB=0
@@ -100,6 +102,12 @@ else
     trap 'rm -rf "${WORK}"' EXIT
 fi
 mkdir -p "${WORK}/images"
+
+# Patch a disposable copy of the stock wrapped DTB. The stock prebuilt stays
+# untouched; vendor_boot_tool.py receives the patched wrapper verbatim.
+PATCHED_DTB="${WORK}/mt6899-rodin.usb-offload-removed.dtb.mtk-wrapped"
+echo "== patching disposable DTB copy (remove mediatek,usb-offload from xHCI)"
+python3 "${SCRIPT_DIR}/patch-vendor-boot-dtb.py" "${DTB}" "${PATCHED_DTB}"
 
 # Never touch the build's own recovery root.
 cp -a "${RECOVERY_ROOT}" "${WORK}/recovery-root"
@@ -233,13 +241,13 @@ emit_variant() {
     (( combined < COMBINED_RAMDISK_LIMIT )) || die \
         "platform + recovery ramdisks are ${combined} bytes; exceeds the protective ${COMBINED_RAMDISK_LIMIT}-byte guard. Review the payload instead of shrinking the partition budget."
 
-    local budget=$((PARTITION_SIZE - plat_size - $(stat -c %s "${DTB}") - AVB_FOOTER_RESERVE - ALIGNMENT_RESERVE))
+    local budget=$((PARTITION_SIZE - plat_size - $(stat -c %s "${PATCHED_DTB}") - AVB_FOOTER_RESERVE - ALIGNMENT_RESERVE))
     (( RECOVERY_SIZE <= budget )) || die \
         "the recovery fragment is ${RECOVERY_SIZE} bytes but only ${budget} fit in vendor_boot"
 
     echo "== repacking vendor_boot (AVB-${label})"
     local args=(--platform "${plat_zst}" --recovery "${WORK}/recovery.lz4" \
-                --dtb "${DTB}" --size "${PARTITION_SIZE}" --strip-vbmeta)
+                --dtb "${PATCHED_DTB}" --size "${PARTITION_SIZE}" --strip-vbmeta)
     if [[ "${sign_flag}" == "1" ]]; then args+=(--no-pad); fi
     python3 "${SCRIPT_DIR}/vendor_boot_tool.py" rebuild "${STOCK_IMAGE}" "${out_tmp}" "${args[@]}"
 
@@ -261,7 +269,7 @@ emit_variant() {
     [[ "$(stat -c %s "${out_tmp}")" -eq "${PARTITION_SIZE}" ]] ||
         die "the final image is not ${PARTITION_SIZE} bytes"
     python3 - "${SCRIPT_DIR}" "${STOCK_IMAGE}" "${out_tmp}" \
-        "${WORK}/recovery.lz4" "${plat_zst}" "${fingerprint}" <<'PY'
+        "${WORK}/recovery.lz4" "${plat_zst}" "${fingerprint}" "${PATCHED_DTB}" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import vendor_boot_tool as vbt
@@ -271,6 +279,7 @@ out = vbt.VendorBoot(sys.argv[3])
 recovery = open(sys.argv[4], "rb").read()
 platform = open(sys.argv[5], "rb").read()
 fingerprint = sys.argv[6]
+patched_dtb = open(sys.argv[7], "rb").read()
 
 if out.version != 4 or out.page_size != 4096:
     raise SystemExit("error: unexpected header version/page size")
@@ -281,8 +290,15 @@ if out.ramdisks[0]["data"] != platform:
     raise SystemExit("error: the packed platform fragment is not the prepared stock blob")
 if out.ramdisks[1]["data"] != recovery:
     raise SystemExit("error: the packed recovery fragment is not the packed LZ4 blob")
-if out.dtb_blob != stock.dtb_blob:
-    raise SystemExit("error: the final DTB/wrapper is not byte-identical to the stock one")
+if out.dtb_blob != patched_dtb:
+    raise SystemExit("error: the final DTB/wrapper is not the patched wrapped blob")
+if out.dtb_blob == stock.dtb_blob:
+    raise SystemExit("error: the USB-offload DTB patch was not applied")
+if len(stock.dtb_blob) - len(out.dtb_blob) != 16:
+    raise SystemExit("error: unexpected DTB size delta (%d -> %d)"
+                     % (len(stock.dtb_blob), len(out.dtb_blob)))
+if out.dtb_blob[-64:] != stock.dtb_blob[-64:]:
+    raise SystemExit("error: trailing DTB padding changed")
 if out.bootconfig_size != stock.bootconfig_size:
     raise SystemExit("error: the bootconfig section changed shape")
 if fingerprint:
@@ -291,7 +307,7 @@ if fingerprint:
         raise SystemExit("error: AVB fingerprint mismatch: %r" % (got,))
 print("   fragments: platform=%d bytes, recovery=%d bytes"
       % (len(out.ramdisks[0]["data"]), len(out.ramdisks[1]["data"])))
-print("   DTB/wrapper byte-identical to stock; bootconfig unchanged")
+print("   DTB/wrapper patched (mediatek,usb-offload removed); bootconfig unchanged")
 PY
 
     if [[ "${sign_flag}" == "1" ]]; then

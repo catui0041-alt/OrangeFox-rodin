@@ -8,8 +8,9 @@
 #   wait-touch     — wait briefly for touch input registration and log devices.
 #   haptics        — load si_haptic.ko after touch initialization completes so
 #                    haptics probing never races with panel/touch setup.
-#   usb-early      — wait (bounded) for adbd FunctionFS readiness and bind the
-#                    ConfigFS ADB gadget/UDC before boot.
+#   usb-early      — wait (bounded) for adbd FunctionFS readiness, arm the UDC
+#                    peripheral role, and bind the platform-created ConfigFS
+#                    ADB gadget before boot. Never creates a second gadget.
 #   tee-wait       — bounded wait for tee-supplicant, then settle it.
 #   se-nodes-wait  — bounded wait for /dev/nq-nci and /dev/p73.
 #   keymint-wait   — bounded wait for stable KeyMint + Gatekeeper startup.
@@ -45,6 +46,7 @@ LATE_DIAG_DELAY="${RODIN_LATE_DIAG_DELAY:-8}"
 UDC_DIR="${RODIN_UDC_DIR:-/sys/class/udc}"
 USB_GADGET_DIR="${RODIN_USB_GADGET_DIR:-/config/usb_gadget/g1}"
 USB_FFS_ADB_DIR="${RODIN_USB_FFS_ADB_DIR:-/dev/usb-ffs/adb}"
+USB_ROLE_FILE="${RODIN_USB_ROLE_FILE:-/sys/class/usb_role/11201000.usb0-role-switch/role}"
 USB_WAIT_ATTEMPTS="${RODIN_USB_WAIT_ATTEMPTS:-25}"
 USB_WAIT_STEP="${RODIN_USB_WAIT_STEP:-0.2}"
 KVER="${RODIN_KVER:-$(uname -r)}"
@@ -140,12 +142,13 @@ load_module() {
 case "${MODE}" in
     load)
         log "=== start kernel=${KVER} ==="
-        # Core touch framework & SCP coprocessor (dependencies first).
-        load_module xiaomi_touch_rodin || true
+        # SCP first: the touch drivers depend on SCP symbols/state and the
+        # reference recovery load list orders scp.ko before touch modules.
         load_module scp || true
-
-        # Probe both supported rodin display touch controllers (Goodix & FocalTech).
-        # The absent panel's driver exits harmlessly while the active one binds.
+        # Core touch framework, then probe both supported rodin display touch
+        # controllers (Goodix & FocalTech). The absent panel's driver exits
+        # harmlessly while the active one binds.
+        load_module xiaomi_touch_rodin || true
         load_module goodix_core_rodin || true
         load_module focaltech_touch_rodin || true
 
@@ -235,6 +238,21 @@ case "${MODE}" in
             controller="11201000.usb0"
         fi
         if [ ! -d "${UDC_DIR}/${controller}" ]; then
+            # With the DTB USB-offload node property removed, mtu3/xHCI should
+            # register this UDC in recovery. Log enough state to tell a missing
+            # module/driver from a gadget bug if it still does not appear.
+            log "warn: configured UDC missing: ${UDC_DIR}/${controller}"
+            log "dmesg/usb module state (filtered):"
+            for mod in mtu3 xhci_mtk_hcd_v2 extcon_mtk_usb usb_boost mux_switch usb_meta usb_dp_selector; do
+                if [ -r "${PROC_MODULES}" ] && grep -q "^${mod} " "${PROC_MODULES}" 2>/dev/null; then
+                    grep "^${mod} " "${PROC_MODULES}" >> "${LOG}" 2>&1 || true
+                else
+                    log "module ${mod}: not loaded"
+                fi
+            done
+            if command -v dmesg >/dev/null 2>&1; then
+                dmesg 2>/dev/null | grep -i -E 'mtu3|xhci|extcon|usb|offload|vermagic|disagrees' | tail -n 40 >> "${LOG}" 2>&1 || true
+            fi
             for cand in "${UDC_DIR}"/*; do
                 [ -d "${cand}" ] || continue
                 controller="${cand##*/}"
@@ -248,30 +266,66 @@ case "${MODE}" in
             exit 0
         fi
 
+        # Put the MTK Type-C port in peripheral (device) role through the
+        # usb_role class exposed by mtu3. This is a role switch, not a second
+        # gadget/FunctionFS owner.
+        if [ -e "${USB_ROLE_FILE}" ]; then
+            printf '%s' 'device' > "${USB_ROLE_FILE}" 2>/dev/null || \
+                log "warn: could not write peripheral role to ${USB_ROLE_FILE}"
+            log "usb role=$(cat "${USB_ROLE_FILE}" 2>/dev/null || true)"
+        else
+            log "warn: usb role file missing: ${USB_ROLE_FILE}"
+        fi
+
+        # The platform init.rc creates /config/usb_gadget/g1, functions/ffs.adb
+        # and configs/b.1 during `on fs`; never mkdir/overwrite a second gadget.
         gadget="${USB_GADGET_DIR}"
         if [ ! -d "${gadget}" ]; then
-            log "warn: usb gadget directory missing: ${gadget}"
+            log "warn: platform usb gadget directory missing: ${gadget}"
+            set_prop_safe vendor.rodin.usb.ready 0
+            exit 0
+        fi
+        if [ ! -d "${gadget}/functions/ffs.adb" ]; then
+            log "warn: platform gadget has no ffs.adb function: ${gadget}/functions/ffs.adb"
+            ls -l "${gadget}" "${gadget}/functions" 2>&1 | head -n 40 >> "${LOG}" 2>&1 || true
             set_prop_safe vendor.rodin.usb.ready 0
             exit 0
         fi
 
-        mkdir -p "${gadget}/functions/ffs.adb" "${gadget}/configs/b.1/strings/0x409" 2>/dev/null || true
+        vid="$(get_prop ro.recovery.usb.vid)"
+        [ -n "${vid}" ] || vid="18D1"
+        case "${vid}" in
+            0x*|0X*) ;;
+            *) vid="0x${vid}" ;;
+        esac
+        adb_pid="$(get_prop ro.recovery.usb.adb.pid)"
+        [ -n "${adb_pid}" ] || adb_pid="D001"
+        case "${adb_pid}" in
+            0x*|0X*) ;;
+            *) adb_pid="0x${adb_pid}" ;;
+        esac
+
+        # Bind only the ADB function on the existing platform gadget so ADB is
+        # reachable before boot's property triggers. The platform property
+        # triggers later write the same id/configuration/UDC idempotently.
         printf '%s' 'none' > "${gadget}/UDC" 2>/dev/null || true
-        rm -f "${gadget}/configs/b.1/f1" "${gadget}/configs/b.1/f2" "${gadget}/configs/b.1/f3" 2>/dev/null || true
-        printf '%s' '0x18D1' > "${gadget}/idVendor" 2>/dev/null || true
-        printf '%s' '0xD001' > "${gadget}/idProduct" 2>/dev/null || true
+        rm -f "${gadget}/configs/b.1/f1" 2>/dev/null || true
+        printf '%s' "${vid}" > "${gadget}/idVendor" 2>/dev/null || true
+        printf '%s' "${adb_pid}" > "${gadget}/idProduct" 2>/dev/null || true
         printf '%s' 'adb' > "${gadget}/configs/b.1/strings/0x409/configuration" 2>/dev/null || true
         ln -s "${gadget}/functions/ffs.adb" "${gadget}/configs/b.1/f1" 2>/dev/null || true
         printf '%s' "${controller}" > "${gadget}/UDC" 2>/dev/null || true
+        set_prop_safe sys.usb.config adb
         set_prop_safe sys.usb.state adb
 
         bound="$(cat "${gadget}/UDC" 2>/dev/null || true)"
         bound="$(printf '%s' "${bound}" | tr -d '\r\n')"
         if [ "${bound}" = "${controller}" ]; then
-            log "adb gadget bound to UDC ${controller}"
+            log "adb gadget bound to UDC ${controller} (role=$(cat "${USB_ROLE_FILE}" 2>/dev/null || true))"
             set_prop_safe vendor.rodin.usb.ready 1
         else
             log "warn: UDC bind did not stick (controller=${controller} readback=${bound:-empty})"
+            ls -l "${gadget}" "${gadget}/configs/b.1" "${gadget}/configs/b.1/strings/0x409" 2>&1 | head -n 60 >> "${LOG}" 2>&1 || true
             set_prop_safe vendor.rodin.usb.ready 0
         fi
         exit 0

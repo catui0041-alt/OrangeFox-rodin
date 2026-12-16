@@ -202,5 +202,10 @@ fastboot flash vendor_boot device/xiaomi/rodin/prebuilt/vendor_boot_stock.img
 * <https://github.com/woshimaniubi8/orangefox_twrp_device_xiaomi_rodin>
 
 لم أنسخ شيفرته كما هي، لكن قائمة الـ blobs المطلوبة وتقنيات العمل (ramdisk
-الأصلي + FBE + اللمس) مبنية على ما وثّقه صاحب ذلك المنفذ. احتفظ بالإسناد إن
-نشرت شجرتك. PBRP نفسه Apache-2.0، وTWRP الذي يبني عليه GPL.
+الأصلي + FBE + اللمس + إقلاع الخدمات) مبنية على ما وثّقه صاحب ذلك المنفذ.
+كذلك استُلهمت وأُعيد تنفيذها هنا من تصميمه: إزالة `mediatek,usb-offload` من
+DTB الخاص بـ xHCI (في `tools/patch-vendor-boot-dtb.py`)، وترك `init.rc` العام
+مالكاً وحيداً لـ ConfigFS/FunctionFS مع إبقاء إعداد UDC في
+`init.recovery.usb.rc`، وترتيب تحميل وحدات scp/اللمس. المستودع المرجعي لا يحمل
+ملف LICENSE صريحاً، والإسناد هنا ليس ترخيصاً لإعادة التوزيع. PBRP نفسه
+Apache-2.0، وTWRP الذي يبني عليه GPL. احتفظ بهذا الإسناد إن نشرت شجرتك.

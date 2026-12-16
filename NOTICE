@@ -20,4 +20,12 @@ Third-party material is not relicensed by this NOTICE:
 - Build integration, conventions and patches derived from OrangeFox Recovery,
   Team Win Recovery Project (TWRP), PitchBlack Recovery Project (PBRP) and the
   Android Open Source Project remain under their respective licenses.
+- Design references and techniques (stock platform ramdisk + FBE + touch
+  packaging, removal of `mediatek,usb-offload` from the xHCI DTB node, single
+  ConfigFS/FunctionFS owner in platform recovery init, scp-before-touch module
+  order) are based on the community port
+  https://github.com/woshimaniubi8/orangefox_twrp_device_xiaomi_rodin .
+  Its repository ships no explicit LICENSE file; this attribution does not
+  relicense or claim ownership of its work, and the tools here are independent
+  implementations.
 - Files carrying an explicit SPDX-License-Identifier follow that header.

@@ -46,6 +46,7 @@ required=(
     "device/xiaomi/rodin/tools/vendor_boot_tool.py"
     "device/xiaomi/rodin/tools/make-vendor-boot.sh"
     "device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh"
+    "device/xiaomi/rodin/tools/patch-vendor-boot-dtb.py"
     "device/xiaomi/rodin/prebuilt/README.md"
     "tools/setup-swap.sh"
     ".github/workflows/orangefox-build.yml"

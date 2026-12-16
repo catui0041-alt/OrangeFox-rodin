@@ -361,10 +361,13 @@ class SafetyTests(unittest.TestCase):
             (udc_dir / "11201000.usb0").mkdir(parents=True)
             gadget_dir = work_path / "gadget"
             (gadget_dir / "configs/b.1/strings/0x409").mkdir(parents=True)
-            (gadget_dir / "functions").mkdir()
+            (gadget_dir / "functions/ffs.adb").mkdir(parents=True)
+            (gadget_dir / "functions/ffs.fastboot").mkdir()
             (gadget_dir / "UDC").write_text("")
             ffs_dir = work_path / "ffs-adb"
             ffs_dir.mkdir()
+            usb_role_file = work_path / "usb-role"
+            usb_role_file.write_text("none")
             log = work_path / "diag.log"
             late_log = work_path / "late.log"
             env = {
@@ -377,6 +380,7 @@ class SafetyTests(unittest.TestCase):
                 "RODIN_UDC_DIR": str(udc_dir),
                 "RODIN_USB_GADGET_DIR": str(gadget_dir),
                 "RODIN_USB_FFS_ADB_DIR": str(ffs_dir),
+                "RODIN_USB_ROLE_FILE": str(usb_role_file),
                 "RODIN_LATE_LOG": str(late_log),
                 "RODIN_USB_WAIT_ATTEMPTS": "2",
                 "RODIN_USB_WAIT_STEP": "0",
@@ -397,7 +401,10 @@ class SafetyTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, f"{mode}: {res.stderr}")
             self.assertIn("adb gadget bound to UDC 11201000.usb0", log.read_text())
             self.assertEqual((gadget_dir / "UDC").read_text(), "11201000.usb0")
+            self.assertEqual(usb_role_file.read_text(), "device")
             self.assertTrue((gadget_dir / "configs/b.1/f1").is_symlink())
+            self.assertEqual(os.readlink(gadget_dir / "configs/b.1/f1"),
+                             str(gadget_dir / "functions/ffs.adb"))
             self.assertIn("rodin_tee_supplicant running", log.read_text())
             self.assertIn("secure element nodes ready", log.read_text())
             self.assertIn("keymint/gatekeeper running", log.read_text())
@@ -452,28 +459,33 @@ class SafetyTests(unittest.TestCase):
             notes2 = prm.prepare_directory(dst)
             self.assertTrue(all("already guarded" in n for n in notes2))
 
-    def test_usb_rc_arms_mt6899_controller_and_starts_adb_early(self):
+    def test_usb_rc_uses_platform_configfs_and_starts_adb_early(self):
         usb_rc = (TOOLS.parent / "recovery/root/init.recovery.usb.rc").read_text()
         mt_rc = (TOOLS.parent / "recovery/root/init.recovery.mt6899.rc").read_text()
         modules_rc = (TOOLS.parent / "recovery/root/init.recovery.rodin-modules.rc").read_text()
-        self.assertIn("11201000.usb0-role-switch/role device", usb_rc)
-        self.assertIn("setprop sys.usb.config adb", usb_rc)
-        self.assertIn('write /config/usb_gadget/g1/UDC "none"', usb_rc)
-        # Property triggers fire only after boot, so ADB must be started and
-        # bound explicitly during early-boot; configfs must stay 0 during the
-        # fs trigger selection to avoid racing generic init.rc gadget setup.
-        self.assertIn("on early-boot", usb_rc)
+        self.assertIn('setprop sys.usb.controller "11201000.usb0"', usb_rc)
         self.assertIn("    start adbd", usb_rc)
         self.assertIn("    exec_start rodin_usb_early", usb_rc)
-        early_init = usb_rc.split("on init", 1)[0]
+        # The platform recovery init.rc is the unique ConfigFS/FunctionFS
+        # owner. Device rc must not create a gadget or duplicate its property
+        # transition actions (which caused File exists / Device busy races).
+        self.assertNotIn("/config/usb_gadget", usb_rc)
+        self.assertNotIn("mount functionfs", usb_rc)
+        self.assertNotIn("on property:sys.usb.config", usb_rc)
+        # configfs is enabled in `on init` (early-init is reset to 0 by the
+        # platform action before `fs` selects the configfs gadget branch).
+        self.assertIn("    setprop sys.usb.configfs 1", mt_rc)
+        early_init = mt_rc.split("on init", 1)[0]
         self.assertNotIn("setprop sys.usb.configfs 1", early_init)
-        self.assertNotIn("setprop sys.usb.configfs 1", mt_rc)
-        # Generic recovery init.rc owns adb/fastboot FunctionFS mounts; only
-        # MTP is mounted here.
-        self.assertNotIn("mount functionfs adb", usb_rc)
-        self.assertIn("mount functionfs mtp /dev/usb-ffs/mtp", usb_rc)
         self.assertIn("service rodin_usb_early /system/bin/load-touch-modules.sh usb-early", modules_rc)
         self.assertIn("write /sys/fs/selinux/enforce 0", mt_rc)
+        loader = (TOOLS.parent / "recovery/root/system/bin/load-touch-modules.sh").read_text()
+        self.assertNotIn('mkdir -p "${gadget}/functions/ffs.adb"', loader)
+        self.assertIn('USB_ROLE_FILE=', loader)
+        self.assertIn("usb role=", loader)
+        # SCP must be loaded before the touch drivers that depend on it.
+        load_block = loader.split("    load)", 1)[1].split("wait-touch)", 1)[0]
+        self.assertLess(load_block.index("load_module scp"), load_block.index("load_module xiaomi_touch_rodin"))
 
     def test_vintf_and_fstab_payload_verification(self):
         import verify_ofox_payload as vop

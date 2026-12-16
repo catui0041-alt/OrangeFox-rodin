@@ -30,8 +30,11 @@ rejection or first-stage panic: logs were not available, and release-string
 differences alone are inconclusive under MODVERSIONS. Matching region/revision
 is still required; external unified-region claims do not permit substitutions.
 
-Consequence: this build keeps the platform ramdisk, DTB and cmdline the device
-was recorded using. This is an experimental preservation profile, **not** proof
+Consequence: this build keeps the platform ramdisk, stock DTB and cmdline the
+device was recorded using. The OrangeFox packer patches only a disposable copy
+of the wrapped DTB to remove `mediatek,usb-offload` from the xHCI node (so
+recovery USB/ADB can register without Android's USB-audio offload provider);
+these stock files remain untouched. This is an experimental preservation profile, **not** proof
 that normal boot is unchanged: generic `/init` normally comes from `init_boot`,
 and actual bootloader fragment selection is still unaudited. On another revision, extract
 again first: `tools/extract-prebuilts.sh`, or pull the type-1 fragment out of
@@ -46,7 +49,7 @@ they belong to different kernels.
 | `kernel` | 17,184,688 | Kernel from `boot.img` of the *previous* revision (lz4 legacy, kernel 6.6.89). Nothing in the build packs it — treat it as historical, and refresh it from a dump if you need it for tooling. |
 | `vendor_ramdisk00` | 29,241,054 | Stock **PLATFORM** support, recovery second-stage userspace and 244 MediaTek modules with a 6.6.118 release string. The current AVB-enabled preservation profile only recompresses the cpio; AVB-disabled variants rewrite fstabs. Full preservation is experimental, not a proven requirement. |
 | `dtb/mt6899-rodin.dtb` | 444,841 | Bare device tree (FDT) for this board. `BOARD_PREBUILT_DTBIMAGE_DIR` points here. |
-| `dtb/mt6899-rodin.dtb.mtk-wrapped` | 444,905 | Same DTB with MediaTek's 64-byte wrapper, kept for comparison. |
+| `dtb/mt6899-rodin.dtb.mtk-wrapped` | 444,905 | Same stock DTB with MediaTek's wrapper (plus trailing padding), used as the input to `tools/patch-vendor-boot-dtb.py`; the stock file itself is never modified. |
 | `vendor_boot_stock.img` | 67,108,864 | Untouched stock `vendor_boot`. **This is the rollback image** — never delete it. |
 | `modules/*.ko` | — | Seven unmodified recovery inputs with a `6.6.89` release string. Compatibility/initialization is unverified; recovery loading is disabled. See below. |
 | `init_boot.img` | not committed | Supplied externally and inspected read-only; Android 16 generic payload conflicts with Android 15 AVB properties. Matching installed/stock identity and LK order remain blocked; no replacement is approved. |

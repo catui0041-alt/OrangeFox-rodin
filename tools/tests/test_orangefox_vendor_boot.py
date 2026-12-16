@@ -6,6 +6,7 @@ a tiny cpio-based stand-in for mkbootfs; the test does not need an Android
 build tree or a device.
 """
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -129,7 +130,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
             capture_output=True,
         )
 
-    def test_no_avb_repack_preserves_stock_platform_and_dtb(self) -> None:
+    def test_no_avb_repack_preserves_stock_platform_and_patches_dtb(self) -> None:
         result = self.run_script("--no-avb")
         self.assertEqual(result.returncode, 0, result.stderr)
         image = self.images / "vendor_boot-rodin-orangefox-AVB-DISABLED.img"
@@ -138,9 +139,26 @@ class OrangeFoxPackerTests(unittest.TestCase):
         stock = vbt.VendorBoot(str(DEVICE / "prebuilt/vendor_boot_stock.img"))
         out = vbt.VendorBoot(str(image))
         self.assertEqual([e["type"] for e in out.ramdisks], [1, 2])
-        self.assertEqual(out.dtb_blob, stock.dtb_blob)
         self.assertEqual(out.bootconfig_size, stock.bootconfig_size)
         self.assertEqual(out.size, 67108864)
+        # The DTB is a patched disposable copy: xHCI mediatek,usb-offload is
+        # removed (16 bytes shorter), wrapper lengths follow, stock bytes and
+        # trailing padding stay otherwise intact.
+        spec = importlib.util.spec_from_file_location(
+            "patch_vendor_boot_dtb", DEVICE / "tools/patch-vendor-boot-dtb.py"
+        )
+        patch_dtb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(patch_dtb)
+        expected, info = patch_dtb.patch_wrapped_dtb(stock.dtb_blob)
+        self.assertEqual(out.dtb_blob, expected)
+        self.assertNotEqual(out.dtb_blob, stock.dtb_blob)
+        self.assertEqual(info["removed_property_bytes"], 16)
+        self.assertEqual(len(stock.dtb_blob) - len(out.dtb_blob), 16)
+        self.assertEqual(out.dtb_blob[-64:], stock.dtb_blob[-64:])
+        inner_offset = int.from_bytes(out.dtb_blob[36:40], "big")
+        inner_size = int.from_bytes(out.dtb_blob[32:36], "big")
+        self.assertEqual(int.from_bytes(out.dtb_blob[4:8], "big"), inner_offset + inner_size)
+        patch_dtb._validate_patched_inner(out.dtb_blob[inner_offset:inner_offset + inner_size])
         # The platform fragment is the stock platform, recompressed as zstd; the
         # script verifies the same thing internally. Cross-check the payload is
         # not the stock LZ4 here.
@@ -148,6 +166,24 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")
         # The recovery fragment is LZ4 legacy, like the stock one.
         self.assertEqual(out.ramdisks[1]["data"][:4], b"\x02\x21\x4c\x18")
+
+    def test_dtb_patch_cli_writes_disposable_copy_without_touching_stock(self) -> None:
+        source = DEVICE / "prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped"
+        before = source.read_bytes()
+        with tempfile.TemporaryDirectory(prefix="rodin-dtb-test-") as tmp:
+            output = Path(tmp) / "patched.dtb.mtk-wrapped"
+            result = subprocess.run(
+                [sys.executable, str(DEVICE / "tools/patch-vendor-boot-dtb.py"),
+                 str(source), str(output)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("removed mediatek,usb-offload", result.stdout)
+            patched = output.read_bytes()
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(len(before) - len(patched), 16)
+        self.assertEqual(patched[:4], b"\xd7\xb7\xab\x1e")
+        self.assertEqual(patched[-64:], before[-64:])
 
     def test_refuses_to_shadow_the_firmware_first_stage_fstab(self) -> None:
         write(self.root / "first_stage_ramdisk/fstab.mt6899", "system /system erofs ro\n")
