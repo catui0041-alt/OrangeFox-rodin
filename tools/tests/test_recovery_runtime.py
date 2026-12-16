@@ -279,10 +279,145 @@ class SafetyTests(unittest.TestCase):
 
     def test_mitee_rc_mounts_persist_ro_and_stages_services_after_tee_supplicant(self):
         mitee = (TOOLS.parent / "recovery/root/init.recovery.mitee.rc").read_text()
+        mt_rc = (TOOLS.parent / "recovery/root/init.recovery.mt6899.rc").read_text()
         self.assertIn("mount ext4 /dev/block/by-name/persist /mnt/vendor/persist ro", mitee)
-        self.assertIn("on property:init.svc.rodin_tee_supplicant=running", mitee)
-        self.assertIn("start rodin_keymint_mitee", mitee)
-        self.assertIn("start rodin_weaver_nxp", mitee)
+        self.assertIn("start rodin_tee_supplicant", mitee)
+        # Property triggers only fire after boot; required crypto services must
+        # be driven deterministically from early-boot instead.
+        self.assertNotIn("on property:init.svc.rodin_tee_supplicant=running", mitee)
+        self.assertNotIn("on property:vendor.rodin.modules.ready", mitee)
+        self.assertNotIn("on property:vendor.rodin.touch.ready=1", mt_rc)
+        self.assertIn("on property:twrp.all.users.decrypted=true", mitee)
+        self.assertIn("on early-boot", mt_rc)
+        ordered = [
+            "exec_start rodin_tee_wait",
+            "start rodin_keymint_mitee",
+            "start rodin_gatekeeper_mitee",
+            "exec_start rodin_recovery_modules",
+            "exec_start rodin_se_nodes_wait",
+            "start rodin_secure_element",
+            "start rodin_weaver_nxp",
+            "exec_start rodin_touch_wait",
+            "exec_start rodin_haptics_loader",
+            "exec_start rodin_keymint_wait",
+            "restart keystore2",
+            "exec_start rodin_crypto_ready_wait",
+        ]
+        positions = [mt_rc.index(f"    {line}") for line in ordered]
+        self.assertEqual(positions, sorted(positions))
+        boot_section = mt_rc.split("on boot", 1)[1]
+        self.assertIn("start rodin_late_diag", boot_section)
+        modules_rc = (TOOLS.parent / "recovery/root/init.recovery.rodin-modules.rc").read_text()
+        for service in (
+            "rodin_tee_wait /system/bin/load-touch-modules.sh tee-wait",
+            "rodin_se_nodes_wait /system/bin/load-touch-modules.sh se-nodes-wait",
+            "rodin_keymint_wait /system/bin/load-touch-modules.sh keymint-wait",
+            "rodin_crypto_ready_wait /system/bin/load-touch-modules.sh crypto-ready",
+            "rodin_late_diag /system/bin/load-touch-modules.sh late",
+        ):
+            self.assertIn(f"service {service}", modules_rc)
+
+    def test_loader_crypto_waits_and_late_diag_are_bounded_and_testable(self):
+        loader = TOOLS.parent / "recovery/root/system/bin/load-touch-modules.sh"
+        with tempfile.TemporaryDirectory() as work:
+            work_path = Path(work)
+            import shutil
+            sh_bin = shutil.which("sh") or "/bin/sh"
+            prop_file = work_path / "props"
+            prop_file.write_text(
+                "init.svc.rodin_tee_supplicant=running\n"
+                "init.svc.rodin_keymint_mitee=running\n"
+                "init.svc.rodin_gatekeeper_mitee=running\n"
+                "init.svc.keystore2=running\n"
+                "init.svc.adbd=running\n"
+                "sys.usb.ffs.ready=1\n"
+                "sys.usb.controller=11201000.usb0\n"
+            )
+            props_calls = work_path / "setprops"
+            fake_setprop = work_path / "fake_setprop.sh"
+            fake_setprop.write_text(
+                f"#!{sh_bin}\n"
+                f"echo \"$1=$2\" >> \"{props_calls}\"\n"
+                f"grep -v \"^$1=\" \"{prop_file}\" > \"{prop_file}.tmp\" 2>/dev/null || true\n"
+                f"mv \"{prop_file}.tmp\" \"{prop_file}\"\n"
+                f"echo \"$1=$2\" >> \"{prop_file}\"\n"
+            )
+            fake_setprop.chmod(0o755)
+            fake_getprop = work_path / "fake_getprop.sh"
+            fake_getprop.write_text(
+                f"#!{sh_bin}\ngrep \"^$1=\" \"{prop_file}\" 2>/dev/null | tail -n 1 | cut -d= -f2-\n"
+            )
+            fake_getprop.chmod(0o755)
+            fake_logcat = work_path / "fake_logcat.sh"
+            fake_logcat.write_text(
+                f"#!{sh_bin}\necho 'keystore2: Successfully registered Keystore 2.0 service.'\n"
+            )
+            fake_logcat.chmod(0o755)
+            se_dir = work_path / "dev"
+            se_dir.mkdir()
+            (se_dir / "nq-nci").write_text("")
+            (se_dir / "p73").write_text("")
+            udc_dir = work_path / "udc"
+            (udc_dir / "11201000.usb0").mkdir(parents=True)
+            gadget_dir = work_path / "gadget"
+            (gadget_dir / "configs/b.1/strings/0x409").mkdir(parents=True)
+            (gadget_dir / "functions").mkdir()
+            (gadget_dir / "UDC").write_text("")
+            ffs_dir = work_path / "ffs-adb"
+            ffs_dir.mkdir()
+            log = work_path / "diag.log"
+            late_log = work_path / "late.log"
+            env = {
+                **os.environ,
+                "RODIN_MODULE_LOG": str(log),
+                "RODIN_SETPROP": str(fake_setprop),
+                "RODIN_GETPROP": str(fake_getprop),
+                "RODIN_LOGCAT": str(fake_logcat),
+                "RODIN_SE_NODE_DIR": str(se_dir),
+                "RODIN_UDC_DIR": str(udc_dir),
+                "RODIN_USB_GADGET_DIR": str(gadget_dir),
+                "RODIN_USB_FFS_ADB_DIR": str(ffs_dir),
+                "RODIN_LATE_LOG": str(late_log),
+                "RODIN_USB_WAIT_ATTEMPTS": "2",
+                "RODIN_USB_WAIT_STEP": "0",
+                "RODIN_LATE_DIAG_DELAY": "0",
+                "RODIN_TEE_WAIT_ATTEMPTS": "2",
+                "RODIN_TEE_WAIT_STEP": "0",
+                "RODIN_TEE_SETTLE": "0",
+                "RODIN_SE_NODE_WAIT_ATTEMPTS": "2",
+                "RODIN_SE_NODE_WAIT_STEP": "0",
+                "RODIN_KEYMINT_WAIT_ATTEMPTS": "2",
+                "RODIN_KEYMINT_WAIT_STEP": "0",
+                "RODIN_KEYMINT_SETTLE": "0",
+                "RODIN_CRYPTO_WAIT_ATTEMPTS": "2",
+                "RODIN_CRYPTO_WAIT_STEP": "0",
+            }
+            for mode in ("usb-early", "tee-wait", "se-nodes-wait", "keymint-wait", "crypto-ready", "late"):
+                res = subprocess.run(["sh", str(loader), mode], capture_output=True, text=True, env=env)
+                self.assertEqual(res.returncode, 0, f"{mode}: {res.stderr}")
+            self.assertIn("adb gadget bound to UDC 11201000.usb0", log.read_text())
+            self.assertEqual((gadget_dir / "UDC").read_text(), "11201000.usb0")
+            self.assertTrue((gadget_dir / "configs/b.1/f1").is_symlink())
+            self.assertIn("rodin_tee_supplicant running", log.read_text())
+            self.assertIn("secure element nodes ready", log.read_text())
+            self.assertIn("keymint/gatekeeper running", log.read_text())
+            self.assertIn("keystore2 registered", log.read_text())
+            props_text = props_calls.read_text()
+            for expected in (
+                "vendor.rodin.usb.ready=1",
+                "vendor.rodin.tee.ready=1",
+                "vendor.rodin.keymint.ready=1",
+                "vendor.rodin.crypto.ready=1",
+            ):
+                self.assertIn(expected, props_text)
+            snapshot = late_log.read_text()
+            self.assertIn("=== rodin recovery late diagnostic snapshot ===", snapshot)
+            self.assertIn("svc keystore2=running", snapshot)
+            self.assertIn("svc adbd=running", snapshot)
+            self.assertIn("--- usb/adb state ---", snapshot)
+            self.assertIn("vendor.rodin.usb.ready=1", snapshot)
+            self.assertIn("--- vintf files ---", snapshot)
+            self.assertLessEqual(late_log.stat().st_size, 65536)
 
     def test_strip_fstab_avb_removes_only_avb_flags_and_preserves_mi_ext(self):
         import strip_fstab_avb as sfa
@@ -319,10 +454,25 @@ class SafetyTests(unittest.TestCase):
 
     def test_usb_rc_arms_mt6899_controller_and_starts_adb_early(self):
         usb_rc = (TOOLS.parent / "recovery/root/init.recovery.usb.rc").read_text()
+        mt_rc = (TOOLS.parent / "recovery/root/init.recovery.mt6899.rc").read_text()
+        modules_rc = (TOOLS.parent / "recovery/root/init.recovery.rodin-modules.rc").read_text()
         self.assertIn("11201000.usb0-role-switch/role device", usb_rc)
         self.assertIn("setprop sys.usb.config adb", usb_rc)
         self.assertIn('write /config/usb_gadget/g1/UDC "none"', usb_rc)
-        mt_rc = (TOOLS.parent / "recovery/root/init.recovery.mt6899.rc").read_text()
+        # Property triggers fire only after boot, so ADB must be started and
+        # bound explicitly during early-boot; configfs must stay 0 during the
+        # fs trigger selection to avoid racing generic init.rc gadget setup.
+        self.assertIn("on early-boot", usb_rc)
+        self.assertIn("    start adbd", usb_rc)
+        self.assertIn("    exec_start rodin_usb_early", usb_rc)
+        early_init = usb_rc.split("on init", 1)[0]
+        self.assertNotIn("setprop sys.usb.configfs 1", early_init)
+        self.assertNotIn("setprop sys.usb.configfs 1", mt_rc)
+        # Generic recovery init.rc owns adb/fastboot FunctionFS mounts; only
+        # MTP is mounted here.
+        self.assertNotIn("mount functionfs adb", usb_rc)
+        self.assertIn("mount functionfs mtp /dev/usb-ffs/mtp", usb_rc)
+        self.assertIn("service rodin_usb_early /system/bin/load-touch-modules.sh usb-early", modules_rc)
         self.assertIn("write /sys/fs/selinux/enforce 0", mt_rc)
 
     def test_vintf_and_fstab_payload_verification(self):
@@ -339,60 +489,109 @@ class SafetyTests(unittest.TestCase):
             "system/etc/recovery.fstab",
         ):
             files[rel] = (mode, (root / rel).read_bytes())
-        for frag in sorted((root / "system/etc/vintf/manifest").glob("*.xml")):
-            files[f"system/etc/vintf/manifest/{frag.name}"] = (mode, frag.read_bytes())
         for frag in sorted(prop_vintf.glob("*.xml")):
-            files[f"system/etc/vintf/manifest/{frag.name}"] = (mode, frag.read_bytes())
-        # Simulate fox_16.0's generated framework keystore2 and vendor se_omapi fragments.
-        # keystore2's framework fragment is already under /system; the vendor se_omapi
-        # copy must NOT count because recovery servicemanager ignores /vendor/etc/vintf.
-        files["system/etc/vintf/manifest/android.system.keystore2-service.xml"] = (
+            files[f"vendor/etc/vintf/manifest/{frag.name}"] = (mode, frag.read_bytes())
+        # Simulate fox_16.0's generated vendor health/se_omapi device fragments
+        # and framework keystore2 fragment (normal VintfObject layout).
+        files["vendor/etc/vintf/manifest/android.hardware.health@2.1.xml"] = (
             mode,
-            b'<manifest version="1.0" type="framework"><hal format="aidl"><name>android.system.keystore2</name>'
-            b'<interface><name>IKeystoreService</name><instance>default</instance></interface></hal></manifest>',
+            b'<manifest version="1.0" type="device"><hal format="hidl">'
+            b'<name>android.hardware.health</name><transport>hwbinder</transport>'
+            b'<fqname>@2.1::IHealth/default</fqname></hal></manifest>',
         )
         files["vendor/etc/vintf/manifest/se_omapi.xml"] = (
             mode,
             b'<manifest version="1.0" type="device"><hal format="aidl"><name>android.se.omapi</name>'
             b'<fqname>ISecureElementService/default</fqname></hal></manifest>',
         )
+        files["system/etc/vintf/manifest/android.system.keystore2-service.xml"] = (
+            mode,
+            b'<manifest version="1.0" type="framework"><hal format="aidl"><name>android.system.keystore2</name>'
+            b'<interface><name>IKeystoreService</name><instance>default</instance></interface></hal></manifest>',
+        )
+        # sanitize_platform_cpio relocates the platform AIDL boot fragment to
+        # /vendor; it must coexist with the recovery base HIDL boot declaration.
+        files["vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml"] = (
+            mode,
+            b'<manifest version="8.0" type="device"><hal format="aidl"><name>android.hardware.boot</name>'
+            b'<fqname>IBootControl/default</fqname></hal></manifest>',
+        )
 
         self.assertEqual(vop.verify_vintf(files), [])
         self.assertEqual(vop.verify_fstab_and_flags(files), [])
 
-        # Removing the recovery base manifest must fail.
+        # Both base manifests are required on their own sides.
         broken = dict(files)
         del broken["system/etc/vintf/manifest.xml"]
         vintf_errors = vop.verify_vintf(broken)
         self.assertTrue(any("system/etc/vintf/manifest.xml" in e for e in vintf_errors), vintf_errors)
+        broken = dict(files)
+        del broken["vendor/etc/vintf/manifest.xml"]
+        vintf_errors = vop.verify_vintf(broken)
+        self.assertTrue(any("vendor/etc/vintf/manifest.xml" in e for e in vintf_errors), vintf_errors)
 
-        # Vendor-only declarations (e.g. se_omapi generated only under /vendor)
-        # must not satisfy recovery requirements.
+        # Vendor OMAPI declaration is required in the /vendor device tree.
         vendor_only = dict(files)
-        del vendor_only["system/etc/vintf/manifest/se_omapi.xml"]
-        venv_errors = vop.verify_vintf(vendor_only)
-        self.assertTrue(any("android.se.omapi" in e for e in venv_errors), venv_errors)
+        del vendor_only["vendor/etc/vintf/manifest/se_omapi.xml"]
+        omapi_errors = vop.verify_vintf(vendor_only)
+        self.assertTrue(any("android.se.omapi" in e for e in omapi_errors), omapi_errors)
 
-        # KeyMint declared only under /vendor must not satisfy recovery either.
-        vendor_keymint = dict(files)
-        del vendor_keymint["system/etc/vintf/manifest/android.hardware.security.keymint-service.mitee.xml"]
-        # Re-add an actual KeyMint declaration under /vendor only.
-        vendor_keymint["vendor/etc/vintf/manifest/android.hardware.security.keymint-service.mitee.xml"] = (
+        # A framework fragment placed under /vendor is wrong for normal VintfObject.
+        wrong_side = dict(files)
+        del wrong_side["system/etc/vintf/manifest/android.system.keystore2-service.xml"]
+        wrong_side["vendor/etc/vintf/manifest/android.system.keystore2-service.xml"] = (
             mode,
-            (prop_vintf / "android.hardware.security.keymint-service.mitee.xml").read_bytes(),
+            files["system/etc/vintf/manifest/android.system.keystore2-service.xml"][1],
         )
-        keymint_errors = vop.verify_vintf(vendor_keymint)
-        self.assertTrue(any("IKeyMintDevice/default" in e for e in keymint_errors), keymint_errors)
+        side_errors = vop.verify_vintf(wrong_side)
+        self.assertTrue(any("expected 'device'" in e for e in side_errors), side_errors)
+        self.assertTrue(any("IKeystoreService/default" in e for e in side_errors), side_errors)
 
-        # Duplicate HAL declaration across /system base/fragments must fail.
+        # A device fragment under /system is rejected as a framework type error.
+        device_in_system = dict(files)
+        device_in_system["system/etc/vintf/manifest/device-mixture.xml"] = (
+            mode,
+            prop_vintf.joinpath(
+                "android.hardware.gatekeeper-service.mitee.xml"
+            ).read_bytes(),
+        )
+        side_errors = vop.verify_vintf(device_in_system)
+        self.assertTrue(any("expected 'framework'" in e for e in side_errors), side_errors)
+
+        # Duplicate AIDL FqInstance across vendor fragments must fail, even if
+        # another version is declared (libvintf normalizes instance version).
         dup = dict(files)
-        dup["system/etc/vintf/manifest/dup.xml"] = (
+        dup["vendor/etc/vintf/manifest/dup.xml"] = (
             mode,
             b'<manifest version="8.0" type="device"><hal format="aidl">'
             b'<name>android.hardware.secure_element</name><fqname>ISecureElement/eSE1</fqname></hal></manifest>',
         )
         dup_errors = vop.verify_vintf(dup)
         self.assertTrue(any("duplicate VINTF HAL" in e for e in dup_errors), dup_errors)
+
+        # Duplicate non-AIDL major version in a separate <hal> block fails.
+        major = dict(files)
+        major["vendor/etc/vintf/manifest/boot-dup.xml"] = (
+            mode,
+            b'<manifest version="8.0" type="device"><hal format="hidl">'
+            b'<name>android.hardware.boot</name><transport>hwbinder</transport>'
+            b'<fqname>@1.0::IBootControl/default</fqname></hal></manifest>',
+        )
+        major_errors = vop.verify_vintf(major)
+        self.assertTrue(any("conflicting VINTF major version" in e for e in major_errors), major_errors)
+
+        # Schema errors: malformed XML, missing type/version, invalid AIDL fqname.
+        schema = dict(files)
+        schema["vendor/etc/vintf/manifest/bad.xml"] = (mode, b"<manifest>")
+        self.assertTrue(vop.verify_vintf(schema))
+        schema = dict(files)
+        schema["vendor/etc/vintf/manifest/bad.xml"] = (
+            mode,
+            b'<manifest version="8.0" type="device"><hal format="aidl"><name>x</name>'
+            b'<fqname>IFoo@1/default</fqname></hal></manifest>',
+        )
+        schema_errors = vop.verify_vintf(schema)
+        self.assertTrue(any("must not specify a version" in e for e in schema_errors), schema_errors)
 
         board = (TOOLS.parent / "BoardConfig.mk").read_text()
         self.assertIn("TW_INCLUDE_OMAPI := true", board)

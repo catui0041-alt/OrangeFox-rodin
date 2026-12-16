@@ -74,8 +74,6 @@ PRODUCT_COPY_FILES += \
     $(RODIN_RECOVERY_ETC)/recovery.fstab:recovery/root/system/etc/recovery.fstab \
     $(RODIN_RECOVERY_ETC)/twrp.flags:recovery/root/system/etc/twrp.flags \
     $(RODIN_RECOVERY_ETC)/vintf/manifest.xml:recovery/root/system/etc/vintf/manifest.xml \
-    $(RODIN_RECOVERY_ETC)/vintf/manifest/android.hardware.secure_element-service.xml:recovery/root/system/etc/vintf/manifest/android.hardware.secure_element-service.xml \
-    $(RODIN_RECOVERY_ETC)/vintf/manifest/se_omapi.xml:recovery/root/system/etc/vintf/manifest/se_omapi.xml \
     $(DEVICE_PATH)/recovery/root/vendor/etc/vintf/manifest.xml:recovery/root/vendor/etc/vintf/manifest.xml
 
 # first_stage_ramdisk fstab (used while the vendor ramdisk mounts partitions

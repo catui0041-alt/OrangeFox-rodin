@@ -8,6 +8,13 @@
 #   wait-touch     — wait briefly for touch input registration and log devices.
 #   haptics        — load si_haptic.ko after touch initialization completes so
 #                    haptics probing never races with panel/touch setup.
+#   usb-early      — wait (bounded) for adbd FunctionFS readiness and bind the
+#                    ConfigFS ADB gadget/UDC before boot.
+#   tee-wait       — bounded wait for tee-supplicant, then settle it.
+#   se-nodes-wait  — bounded wait for /dev/nq-nci and /dev/p73.
+#   keymint-wait   — bounded wait for stable KeyMint + Gatekeeper startup.
+#   crypto-ready   — bounded wait for keystore2's registration log marker.
+#   late           — delayed, size-bounded recovery diagnostic snapshot.
 #
 # Kernel compatibility:
 #   Prefers modules matching the running kernel release (/lib/modules/<uname -r>)
@@ -20,6 +27,26 @@ PROC_MODULES="${RODIN_PROC_MODULES:-/proc/modules}"
 SYS_INPUT="${RODIN_SYS_INPUT:-/sys/class/input}"
 INSMOD_BIN="${RODIN_INSMOD:-insmod}"
 SETPROP_BIN="${RODIN_SETPROP:-setprop}"
+GETPROP_BIN="${RODIN_GETPROP:-getprop}"
+LOGCAT_BIN="${RODIN_LOGCAT:-logcat}"
+LATE_LOG="${RODIN_LATE_LOG:-/tmp/rodin-recovery-late.log}"
+TEE_WAIT_ATTEMPTS="${RODIN_TEE_WAIT_ATTEMPTS:-20}"
+TEE_WAIT_STEP="${RODIN_TEE_WAIT_STEP:-0.2}"
+TEE_SETTLE="${RODIN_TEE_SETTLE:-0.5}"
+SE_NODE_DIR="${RODIN_SE_NODE_DIR:-/dev}"
+SE_NODE_WAIT_ATTEMPTS="${RODIN_SE_NODE_WAIT_ATTEMPTS:-20}"
+SE_NODE_WAIT_STEP="${RODIN_SE_NODE_WAIT_STEP:-0.2}"
+KEYMINT_WAIT_ATTEMPTS="${RODIN_KEYMINT_WAIT_ATTEMPTS:-50}"
+KEYMINT_WAIT_STEP="${RODIN_KEYMINT_WAIT_STEP:-0.2}"
+KEYMINT_SETTLE="${RODIN_KEYMINT_SETTLE:-0.3}"
+CRYPTO_WAIT_ATTEMPTS="${RODIN_CRYPTO_WAIT_ATTEMPTS:-40}"
+CRYPTO_WAIT_STEP="${RODIN_CRYPTO_WAIT_STEP:-0.5}"
+LATE_DIAG_DELAY="${RODIN_LATE_DIAG_DELAY:-8}"
+UDC_DIR="${RODIN_UDC_DIR:-/sys/class/udc}"
+USB_GADGET_DIR="${RODIN_USB_GADGET_DIR:-/config/usb_gadget/g1}"
+USB_FFS_ADB_DIR="${RODIN_USB_FFS_ADB_DIR:-/dev/usb-ffs/adb}"
+USB_WAIT_ATTEMPTS="${RODIN_USB_WAIT_ATTEMPTS:-25}"
+USB_WAIT_STEP="${RODIN_USB_WAIT_STEP:-0.2}"
 KVER="${RODIN_KVER:-$(uname -r)}"
 MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} /vendor_dlkm/lib/modules /lib/modules}"
 
@@ -33,6 +60,36 @@ set_prop_safe() {
     if command -v "${SETPROP_BIN}" >/dev/null 2>&1; then
         "${SETPROP_BIN}" "$1" "$2" >/dev/null 2>&1 || true
     fi
+}
+
+get_prop() {
+    if command -v "${GETPROP_BIN}" >/dev/null 2>&1; then
+        "${GETPROP_BIN}" "$1" 2>/dev/null || true
+    fi
+}
+
+service_running() {
+    [ "$(get_prop "init.svc.$1")" = "running" ]
+}
+
+log_service_snapshot() {
+    if ! command -v "${GETPROP_BIN}" >/dev/null 2>&1; then
+        return 0
+    fi
+    for svc in servicemanager keystore2 se_omapi adbd rodin_tee_supplicant rodin_keymint_mitee rodin_gatekeeper_mitee rodin_secure_element rodin_weaver_nxp; do
+        val="$(get_prop "init.svc.${svc}")"
+        log "svc ${svc}=${val:-unset}"
+    done
+}
+
+log_node_snapshot() {
+    for node in /dev/tee0 /dev/teepriv0 /dev/rpmb0 /dev/p73 /dev/nq-nci /system/etc/vintf/manifest.xml /vendor/etc/vintf/manifest.xml; do
+        if [ -e "${node}" ]; then
+            log "present ${node}"
+        else
+            log "absent  ${node}"
+        fi
+    done
 }
 
 norm_name() {
@@ -131,18 +188,8 @@ case "${MODE}" in
                 log "input: $(cat "${name_file}" 2>/dev/null || true)"
             done
         fi
-        if command -v getprop >/dev/null 2>&1; then
-            for svc in servicemanager keystore2 se_omapi rodin_tee_supplicant rodin_keymint_mitee rodin_gatekeeper_mitee rodin_secure_element rodin_weaver_nxp; do
-                log "svc ${svc}=$(getprop init.svc.${svc} 2>/dev/null || echo unset)"
-            done
-        fi
-        for node in /dev/tee0 /dev/teepriv0 /dev/rpmb0 /dev/p73 /dev/nq-nci /system/etc/vintf/manifest.xml /vendor/etc/vintf/manifest.xml; do
-            if [ -e "${node}" ]; then
-                log "present ${node}"
-            else
-                log "absent  ${node}"
-            fi
-        done
+        log_service_snapshot
+        log_node_snapshot
         set_prop_safe vendor.rodin.touch.ready 1
         exit 0
         ;;
@@ -157,9 +204,257 @@ case "${MODE}" in
         exit 0
         ;;
 
+    usb-early)
+        log "waiting for adbd FunctionFS readiness"
+        attempt=0
+        ffs_ready=0
+        while [ "${attempt}" -lt "${USB_WAIT_ATTEMPTS}" ]; do
+            if [ "$(get_prop sys.usb.ffs.ready)" = "1" ]; then
+                ffs_ready=1
+                log "adbd set sys.usb.ffs.ready=1 (attempt=$((attempt + 1)))"
+                break
+            fi
+            attempt=$((attempt + 1))
+            sleep "${USB_WAIT_STEP}" 2>/dev/null || sleep 1
+        done
+
+        if [ "${ffs_ready}" -ne 1 ]; then
+            log "warn: sys.usb.ffs.ready not set within wait window"
+            log_service_snapshot
+            if [ -d "${USB_FFS_ADB_DIR}" ]; then
+                ls -l "${USB_FFS_ADB_DIR}" >> "${LOG}" 2>&1 || true
+            else
+                log "absent ${USB_FFS_ADB_DIR}"
+            fi
+            set_prop_safe vendor.rodin.usb.ready 0
+            exit 0
+        fi
+
+        controller="$(get_prop sys.usb.controller)"
+        if [ -z "${controller}" ]; then
+            controller="11201000.usb0"
+        fi
+        if [ ! -d "${UDC_DIR}/${controller}" ]; then
+            for cand in "${UDC_DIR}"/*; do
+                [ -d "${cand}" ] || continue
+                controller="${cand##*/}"
+                log "warn: configured UDC missing; selected ${controller}"
+                break
+            done
+        fi
+        if [ ! -d "${UDC_DIR}/${controller}" ]; then
+            log "warn: no UDC found under ${UDC_DIR} (controller=${controller})"
+            set_prop_safe vendor.rodin.usb.ready 0
+            exit 0
+        fi
+
+        gadget="${USB_GADGET_DIR}"
+        if [ ! -d "${gadget}" ]; then
+            log "warn: usb gadget directory missing: ${gadget}"
+            set_prop_safe vendor.rodin.usb.ready 0
+            exit 0
+        fi
+
+        mkdir -p "${gadget}/functions/ffs.adb" "${gadget}/configs/b.1/strings/0x409" 2>/dev/null || true
+        printf '%s' 'none' > "${gadget}/UDC" 2>/dev/null || true
+        rm -f "${gadget}/configs/b.1/f1" "${gadget}/configs/b.1/f2" "${gadget}/configs/b.1/f3" 2>/dev/null || true
+        printf '%s' '0x18D1' > "${gadget}/idVendor" 2>/dev/null || true
+        printf '%s' '0xD001' > "${gadget}/idProduct" 2>/dev/null || true
+        printf '%s' 'adb' > "${gadget}/configs/b.1/strings/0x409/configuration" 2>/dev/null || true
+        ln -s "${gadget}/functions/ffs.adb" "${gadget}/configs/b.1/f1" 2>/dev/null || true
+        printf '%s' "${controller}" > "${gadget}/UDC" 2>/dev/null || true
+        set_prop_safe sys.usb.state adb
+
+        bound="$(cat "${gadget}/UDC" 2>/dev/null || true)"
+        bound="$(printf '%s' "${bound}" | tr -d '\r\n')"
+        if [ "${bound}" = "${controller}" ]; then
+            log "adb gadget bound to UDC ${controller}"
+            set_prop_safe vendor.rodin.usb.ready 1
+        else
+            log "warn: UDC bind did not stick (controller=${controller} readback=${bound:-empty})"
+            set_prop_safe vendor.rodin.usb.ready 0
+        fi
+        exit 0
+        ;;
+
+    tee-wait)
+        log "waiting for rodin_tee_supplicant"
+        attempt=0
+        while [ "${attempt}" -lt "${TEE_WAIT_ATTEMPTS}" ]; do
+            if service_running rodin_tee_supplicant; then
+                log "rodin_tee_supplicant running (attempt=$((attempt + 1)))"
+                sleep "${TEE_SETTLE}" 2>/dev/null || true
+                if service_running rodin_tee_supplicant; then
+                    set_prop_safe vendor.rodin.tee.ready 1
+                    exit 0
+                fi
+                log "warn: rodin_tee_supplicant left running state during settle"
+            fi
+            attempt=$((attempt + 1))
+            sleep "${TEE_WAIT_STEP}" 2>/dev/null || sleep 1
+        done
+        log "warn: rodin_tee_supplicant not stable-running within wait window"
+        log_service_snapshot
+        set_prop_safe vendor.rodin.tee.ready 0
+        exit 0
+        ;;
+
+    se-nodes-wait)
+        log "waiting for secure element nodes"
+        attempt=0
+        while [ "${attempt}" -lt "${SE_NODE_WAIT_ATTEMPTS}" ]; do
+            if [ -e "${SE_NODE_DIR}/nq-nci" ] && [ -e "${SE_NODE_DIR}/p73" ]; then
+                log "secure element nodes ready (attempt=$((attempt + 1)))"
+                exit 0
+            fi
+            attempt=$((attempt + 1))
+            sleep "${SE_NODE_WAIT_STEP}" 2>/dev/null || sleep 1
+        done
+        log "warn: secure element nodes missing after wait window"
+        for node in "${SE_NODE_DIR}/nq-nci" "${SE_NODE_DIR}/p73"; do
+            if [ -e "${node}" ]; then
+                log "present ${node}"
+            else
+                log "absent  ${node}"
+            fi
+        done
+        exit 0
+        ;;
+
+    keymint-wait)
+        log "waiting for keymint/gatekeeper startup"
+        attempt=0
+        while [ "${attempt}" -lt "${KEYMINT_WAIT_ATTEMPTS}" ]; do
+            if service_running rodin_keymint_mitee && service_running rodin_gatekeeper_mitee; then
+                log "keymint/gatekeeper running (attempt=$((attempt + 1)))"
+                sleep "${KEYMINT_SETTLE}" 2>/dev/null || true
+                if service_running rodin_keymint_mitee && service_running rodin_gatekeeper_mitee; then
+                    set_prop_safe vendor.rodin.keymint.ready 1
+                    exit 0
+                fi
+                log "warn: keymint/gatekeeper left running state during settle"
+            fi
+            attempt=$((attempt + 1))
+            sleep "${KEYMINT_WAIT_STEP}" 2>/dev/null || sleep 1
+        done
+        log "warn: keymint/gatekeeper not stable-running within wait window"
+        log_service_snapshot
+        set_prop_safe vendor.rodin.keymint.ready 0
+        exit 0
+        ;;
+
+    crypto-ready)
+        log "waiting for keystore2 registration marker"
+        attempt=0
+        marker="Successfully registered Keystore 2.0 service."
+        while [ "${attempt}" -lt "${CRYPTO_WAIT_ATTEMPTS}" ]; do
+            if service_running keystore2 && command -v "${LOGCAT_BIN}" >/dev/null 2>&1; then
+                if "${LOGCAT_BIN}" -b system -d 2>/dev/null | grep -q -F "${marker}"; then
+                    log "keystore2 registered (attempt=$((attempt + 1)))"
+                    set_prop_safe vendor.rodin.crypto.ready 1
+                    exit 0
+                fi
+            fi
+            attempt=$((attempt + 1))
+            sleep "${CRYPTO_WAIT_STEP}" 2>/dev/null || sleep 1
+        done
+        log "warn: keystore2 registration marker not observed within wait window"
+        log_service_snapshot
+        if command -v "${LOGCAT_BIN}" >/dev/null 2>&1; then
+            "${LOGCAT_BIN}" -b system -d 2>/dev/null | grep -i -E 'keystore|keymint|gatekeeper|tee|vold' | tail -n 40 >> "${LOG}" 2>/dev/null || true
+        fi
+        set_prop_safe vendor.rodin.crypto.ready 0
+        exit 0
+        ;;
+
+    late)
+        log "late diagnostics snapshot scheduled in ${LATE_DIAG_DELAY}s -> ${LATE_LOG}"
+        sleep "${LATE_DIAG_DELAY}" 2>/dev/null || true
+        mkdir -p "$(dirname "${LATE_LOG}")" 2>/dev/null || true
+        {
+            echo "=== rodin recovery late diagnostic snapshot ==="
+            echo "kernel=${KVER}"
+            echo "--- service states ---"
+            for svc in servicemanager keystore2 se_omapi adbd rodin_tee_supplicant rodin_keymint_mitee rodin_gatekeeper_mitee rodin_secure_element rodin_weaver_nxp; do
+                val="$(get_prop "init.svc.${svc}")"
+                echo "svc ${svc}=${val:-unset}"
+            done
+            echo "--- crypto/system props ---"
+            for prop in vendor.rodin.modules.ready vendor.rodin.tee.ready vendor.rodin.keymint.ready vendor.rodin.crypto.ready vendor.rodin.touch.ready vendor.rodin.haptics.ready vendor.teefs_state ro.hardware.gatekeeper twrp.all.users.decrypted sys.boot_completed; do
+                val="$(get_prop "${prop}")"
+                echo "${prop}=${val:-unset}"
+            done
+            echo "--- vintf files ---"
+            ls -l /vendor/etc/vintf /vendor/etc/vintf/manifest /system/etc/vintf /system/etc/vintf/manifest 2>&1
+            for manifest in /vendor/etc/vintf/manifest.xml /system/etc/vintf/manifest.xml /vendor/etc/vintf/manifest/*.xml /system/etc/vintf/manifest/*.xml; do
+                [ -r "${manifest}" ] || continue
+                case "${manifest}" in
+                    */vintf/manifest.xml) ;;
+                    *keymint*|*gatekeeper*|*secureclock*|*sharedsecret*|*weaver*|*secure_element*|*omapi*|*keystore2*|*health*) ;;
+                    *) continue ;;
+                esac
+                echo "--- manifest ${manifest} ---"
+                head -c 2048 "${manifest}" 2>&1
+                echo
+            done
+            echo "--- usb/adb state ---"
+            for prop in sys.usb.config sys.usb.configfs sys.usb.ffs.ready sys.usb.state sys.usb.controller service.adb.root vendor.rodin.usb.ready; do
+                val="$(get_prop "${prop}")"
+                echo "${prop}=${val:-unset}"
+            done
+            ls -l /sys/class/udc 2>&1
+            for state in /sys/class/udc/*/state; do
+                [ -r "${state}" ] || continue
+                echo "${state}=$(cat "${state}" 2>/dev/null || true)"
+            done
+            if [ -r /config/usb_gadget/g1/UDC ]; then
+                echo "gadget UDC=$(cat /config/usb_gadget/g1/UDC 2>/dev/null || true)"
+            else
+                echo "absent /config/usb_gadget/g1/UDC"
+            fi
+            ls -l /config/usb_gadget/g1/configs/b.1 2>&1
+            ls -l /dev/usb-ffs/adb 2>&1
+            echo "--- device nodes ---"
+            for node in /dev/tee0 /dev/teepriv0 /dev/rpmb0 /dev/mmcblk0rpmb /dev/p73 /dev/nq-nci /dev/kmsg /mnt/vendor/persist; do
+                if [ -e "${node}" ]; then
+                    ls -ld "${node}" 2>&1
+                else
+                    echo "absent ${node}"
+                fi
+            done
+            echo "--- ps ---"
+            ps -A 2>&1 | head -n 80
+            echo "--- logcat tail ---"
+            if command -v "${LOGCAT_BIN}" >/dev/null 2>&1; then
+                "${LOGCAT_BIN}" -b all -d 2>&1 | tail -n 200 | head -c 16384
+            else
+                echo "logcat unavailable"
+            fi
+            echo "--- logcat crypto/keystore tail ---"
+            if command -v "${LOGCAT_BIN}" >/dev/null 2>&1; then
+                "${LOGCAT_BIN}" -b all -d 2>&1 | grep -i -E 'keystore|keymint|gatekeeper|secure_element|weaver|omapi|tee|vold|rodin|adbd|usb|ffs|udc|gadget' | tail -n 100 | head -c 12288
+            fi
+            echo "--- dmesg tail ---"
+            dmesg 2>&1 | tail -n 100 | head -c 12288
+            echo "--- /tmp/recovery.log tail ---"
+            tail -n 150 /tmp/recovery.log 2>&1 | head -c 16384
+            echo "--- module diag log tail ---"
+            tail -n 80 "${LOG}" 2>&1 | head -c 8192
+        } > "${LATE_LOG}.tmp" 2>&1
+        if [ -f "${LATE_LOG}.tmp" ]; then
+            # Keep the snapshot bounded while preserving the header, service
+            # states and VINTF section at the front so a hung boot still leaves
+            # usable triage data and cannot fill /tmp.
+            head -c 65536 "${LATE_LOG}.tmp" > "${LATE_LOG}" 2>/dev/null || mv "${LATE_LOG}.tmp" "${LATE_LOG}"
+            rm -f "${LATE_LOG}.tmp" 2>/dev/null || true
+        fi
+        log "late diagnostics snapshot written -> ${LATE_LOG}"
+        exit 0
+        ;;
+
     *)
         log "error: unknown mode '${MODE}'"
-        echo "usage: $0 [load|wait-touch|haptics]" >&2
+        echo "usage: $0 [load|wait-touch|haptics|usb-early|tee-wait|se-nodes-wait|keymint-wait|crypto-ready|late]" >&2
         exit 2
         ;;
 esac

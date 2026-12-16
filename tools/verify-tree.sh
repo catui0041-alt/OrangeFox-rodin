@@ -485,7 +485,7 @@ first_stage_ramdisk/fstab.mt6899
             fail "the platform input has no expected BootControl manifest"
         fi
         if grep -qxF 'system/etc/vintf/manifest/android.hardware.boot-service.mtk.xml' <<< "${members}"; then
-            warn "stock recovery VINTF reads /system fragments; validate vendor HAL visibility against the selected manager API"
+            warn "stock platform keeps a device BootControl fragment under /system; sanitizer relocates it to /vendor for normal VintfObject"
         fi
 
         if ! grep -q '^PLATFORM_PRUNE_PATHS=' "${boot_script}" &&

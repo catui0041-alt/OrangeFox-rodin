@@ -3,6 +3,9 @@
 #
 # All HAL services remain disabled until /mnt/vendor/persist and device node
 # permissions are prepared on `fs` and tee-supplicant reaches running state.
+# init.recovery.mt6899.rc starts them deterministically in `on early-boot`
+# (property triggers only fire after `boot`, too late for keystore2's
+# single-shot KeyMint lookup and recovery's mandatory keystore2 wait).
 
 service rodin_tee_supplicant /vendor/bin/tee-supplicant
     disabled
@@ -70,20 +73,9 @@ on fs
     setprop ro.hardware.gatekeeper mitee
     start rodin_tee_supplicant
 
-on property:init.svc.rodin_tee_supplicant=running
-    start rodin_keymint_mitee
-    start rodin_gatekeeper_mitee
-
-# Start Secure Element and NXP Weaver only after both tee-supplicant is up and
-# load-touch-modules.sh has loaded nxp_i2c.ko + p73.ko so /dev/nq-nci and
-# /dev/p73 exist when permissions are applied.
-on property:vendor.rodin.modules.ready=1 && property:init.svc.rodin_tee_supplicant=running
-    chmod 0660 /dev/nq-nci
-    chmod 0660 /dev/p73
-    chown nfc nfc /dev/nq-nci
-    chown system secure_element /dev/p73
-    start rodin_secure_element
-    start rodin_weaver_nxp
+# KeyMint, Gatekeeper, Secure Element, and Weaver starts are driven explicitly
+# from init.recovery.mt6899.rc during `on early-boot`, after tee-supplicant is
+# running and after nxp_i2c.ko + p73.ko have created /dev/nq-nci and /dev/p73.
 
 # Release crypto daemons and /mnt/vendor/persist once all users are decrypted.
 on property:twrp.all.users.decrypted=true

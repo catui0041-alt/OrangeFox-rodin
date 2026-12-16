@@ -1,7 +1,8 @@
 # Recovery init orchestration for Xiaomi rodin (MediaTek MT6899).
 #
 # Sets up mountpoints, odm touch library/config symlinks, USB ConfigFS,
-# ordered touch/SE module loading, delayed haptics probing, and MiTEE crypto.
+# deterministic crypto/touch/SE service startup before `boot`, delayed haptics,
+# and bounded late diagnostics once recovery has started.
 
 import /init.recovery.rodin-modules.rc
 import /init.recovery.mitee.rc
@@ -36,19 +37,47 @@ on early-init
 
 on init
     setprop sys.usb.ffs.aio_compat 1
-    setprop sys.usb.configfs 1
     setprop sys.usb.controller "11201000.usb0"
 
+# `exec_start` oneshot services block the init action queue, so `boot` (and
+# recovery, which runs in the default class) cannot start until this sequence
+# finishes or its bounded waits expire. Property triggers only become enabled
+# after `boot`, so they cannot gate recovery startup; drive every required
+# service explicitly here instead.
 on early-boot
+    # 1. tee-supplicant starts on `fs`; confirm it is stable, then bring up
+    #    KeyMint and Gatekeeper before keystore2 needs KeyMint.
+    exec_start rodin_tee_wait
+    start rodin_keymint_mitee
+    start rodin_gatekeeper_mitee
+
+    # 2. Load touch/SE kernel modules, wait for the SE char devices, and only
+    #    then apply permissions and start Secure Element + NXP Weaver.
     exec_start rodin_recovery_modules
+    exec_start rodin_se_nodes_wait
+    chmod 0660 /dev/nq-nci
+    chmod 0660 /dev/p73
+    chown nfc nfc /dev/nq-nci
+    chown system secure_element /dev/p73
+    start rodin_secure_element
+    start rodin_weaver_nxp
+
+    # 3. Touch and haptics have no crypto ordering requirement, but keep the
+    #    existing wait-then-load-haptics order deterministic.
     start rodin_touchfeature
     exec_start rodin_touch_wait
+    exec_start rodin_haptics_loader
 
-# Load si_haptic.ko only after touch startup completes so haptics probing never
-# competes with display/touch panel initialization.
-on property:vendor.rodin.touch.ready=1
-    start rodin_haptics_loader
+    # 4. Confirm KeyMint/Gatekeeper are stable, restart keystore2 so its
+    #    single-attempt KeyMint lookup sees the live service, and wait (bounded)
+    #    for keystore2's successful-registration log marker before `boot`.
+    exec_start rodin_keymint_wait
+    restart keystore2
+    exec_start rodin_crypto_ready_wait
 
 on boot
     mkdir /tmp 0777 root root
     mkdir /cache 0771 system cache
+    # Run asynchronously (oneshot, non-`exec_start`): wait briefly, then write
+    # a bounded snapshot of crypto/keystore/VINTF/init state for hang triage.
+    start rodin_late_diag

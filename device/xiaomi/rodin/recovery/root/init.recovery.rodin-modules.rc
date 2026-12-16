@@ -29,3 +29,45 @@ service rodin_haptics_loader /system/bin/load-touch-modules.sh haptics
     user root
     group root input system
     seclabel u:r:recovery:s0
+
+service rodin_usb_early /system/bin/load-touch-modules.sh usb-early
+    disabled
+    oneshot
+    user root
+    group root system
+    seclabel u:r:recovery:s0
+
+service rodin_tee_wait /system/bin/load-touch-modules.sh tee-wait
+    disabled
+    oneshot
+    user root
+    group root input system
+    seclabel u:r:recovery:s0
+
+service rodin_se_nodes_wait /system/bin/load-touch-modules.sh se-nodes-wait
+    disabled
+    oneshot
+    user root
+    group root system
+    seclabel u:r:recovery:s0
+
+service rodin_keymint_wait /system/bin/load-touch-modules.sh keymint-wait
+    disabled
+    oneshot
+    user root
+    group root system
+    seclabel u:r:recovery:s0
+
+service rodin_crypto_ready_wait /system/bin/load-touch-modules.sh crypto-ready
+    disabled
+    oneshot
+    user root
+    group root system
+    seclabel u:r:recovery:s0
+
+service rodin_late_diag /system/bin/load-touch-modules.sh late
+    disabled
+    oneshot
+    user root
+    group root system
+    seclabel u:r:recovery:s0
