@@ -1,0 +1,11 @@
+<!--
+    Recovery VINTF declaration for the OMAPI secure-element service.
+    Android recovery's servicemanager reads only /system/etc/vintf, so this
+    declaration must stay under /system; the copy under /vendor is ignored.
+-->
+<manifest version="1.0" type="device">
+    <hal format="aidl">
+        <name>android.se.omapi</name>
+        <fqname>ISecureElementService/default</fqname>
+    </hal>
+</manifest>

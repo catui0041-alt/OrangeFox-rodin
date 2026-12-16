@@ -339,9 +339,13 @@ class SafetyTests(unittest.TestCase):
             "system/etc/recovery.fstab",
         ):
             files[rel] = (mode, (root / rel).read_bytes())
+        for frag in sorted((root / "system/etc/vintf/manifest").glob("*.xml")):
+            files[f"system/etc/vintf/manifest/{frag.name}"] = (mode, frag.read_bytes())
         for frag in sorted(prop_vintf.glob("*.xml")):
-            files[f"vendor/etc/vintf/manifest/{frag.name}"] = (mode, frag.read_bytes())
+            files[f"system/etc/vintf/manifest/{frag.name}"] = (mode, frag.read_bytes())
         # Simulate fox_16.0's generated framework keystore2 and vendor se_omapi fragments.
+        # keystore2's framework fragment is already under /system; the vendor se_omapi
+        # copy must NOT count because recovery servicemanager ignores /vendor/etc/vintf.
         files["system/etc/vintf/manifest/android.system.keystore2-service.xml"] = (
             mode,
             b'<manifest version="1.0" type="framework"><hal format="aidl"><name>android.system.keystore2</name>'
@@ -356,15 +360,33 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(vop.verify_vintf(files), [])
         self.assertEqual(vop.verify_fstab_and_flags(files), [])
 
-        # Removing base vendor/etc/vintf/manifest.xml must fail (reproduces splash hang root cause).
+        # Removing the recovery base manifest must fail.
         broken = dict(files)
-        del broken["vendor/etc/vintf/manifest.xml"]
+        del broken["system/etc/vintf/manifest.xml"]
         vintf_errors = vop.verify_vintf(broken)
-        self.assertTrue(any("vendor/etc/vintf/manifest.xml" in e for e in vintf_errors), vintf_errors)
+        self.assertTrue(any("system/etc/vintf/manifest.xml" in e for e in vintf_errors), vintf_errors)
 
-        # Duplicate HAL declaration across base and fragment must fail.
+        # Vendor-only declarations (e.g. se_omapi generated only under /vendor)
+        # must not satisfy recovery requirements.
+        vendor_only = dict(files)
+        del vendor_only["system/etc/vintf/manifest/se_omapi.xml"]
+        venv_errors = vop.verify_vintf(vendor_only)
+        self.assertTrue(any("android.se.omapi" in e for e in venv_errors), venv_errors)
+
+        # KeyMint declared only under /vendor must not satisfy recovery either.
+        vendor_keymint = dict(files)
+        del vendor_keymint["system/etc/vintf/manifest/android.hardware.security.keymint-service.mitee.xml"]
+        # Re-add an actual KeyMint declaration under /vendor only.
+        vendor_keymint["vendor/etc/vintf/manifest/android.hardware.security.keymint-service.mitee.xml"] = (
+            mode,
+            (prop_vintf / "android.hardware.security.keymint-service.mitee.xml").read_bytes(),
+        )
+        keymint_errors = vop.verify_vintf(vendor_keymint)
+        self.assertTrue(any("IKeyMintDevice/default" in e for e in keymint_errors), keymint_errors)
+
+        # Duplicate HAL declaration across /system base/fragments must fail.
         dup = dict(files)
-        dup["vendor/etc/vintf/manifest/dup.xml"] = (
+        dup["system/etc/vintf/manifest/dup.xml"] = (
             mode,
             b'<manifest version="8.0" type="device"><hal format="aidl">'
             b'<name>android.hardware.secure_element</name><fqname>ISecureElement/eSE1</fqname></hal></manifest>',

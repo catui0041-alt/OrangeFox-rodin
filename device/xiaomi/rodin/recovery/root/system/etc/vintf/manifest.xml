@@ -1,8 +1,13 @@
 <!--
-    Framework VINTF manifest for OrangeFox recovery on Xiaomi rodin (MT6899).
-    Required by Android libvintf (VintfObject::fetchUnfilteredFrameworkHalManifest)
-    so that framework HAL fragments under /system/etc/vintf/manifest/ (including
-    android.system.keystore2-service.xml) are loaded at recovery boot.
+    Recovery VINTF base manifest for OrangeFox on Xiaomi rodin (MT6899).
+
+    Android recovery servicemanager is built with __ANDROID_RECOVERY__ and calls
+    VintfObjectRecovery::getRecoveryHalManifest(), which reads ONLY this file and
+    /system/etc/vintf/manifest/*.xml (coercing every fragment to device type).
+    It never reads /vendor/etc/vintf. All HAL declarations required by recovery
+    services (Keystore2, KeyMint, Gatekeeper, Weaver, SecureClock, SharedSecret,
+    Secure Element, OMAPI, Health, Boot) must therefore be present under
+    /system/etc/vintf.
 -->
 <manifest version="9.0" type="framework">
     <hal format="hidl">

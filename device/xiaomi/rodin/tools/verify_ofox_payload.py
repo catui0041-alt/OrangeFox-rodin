@@ -5,6 +5,11 @@ Runs at pack time against the sanitized stock platform CPIO overlaid with the
 built OrangeFox recovery root so missing VINTF manifests, duplicate HAL
 declarations, malformed twrp.flags, or unresolved dynamic library / symbol
 dependencies fail the build before an image is published.
+
+Android recovery servicemanager uses VintfObjectRecovery, which reads only
+/system/etc/vintf/manifest.xml and /system/etc/vintf/manifest/*.xml; vendor
+VINTF declarations are validated by libvintf only for normal boot and do not
+satisfy recovery service registration.
 """
 
 from __future__ import annotations
@@ -74,16 +79,20 @@ ENTRYPOINT_SEARCH_DIRS: list[tuple[str, tuple[str, ...]]] = [
 ]
 
 
-def _extract_manifest_entries(xml_bytes: bytes, source: str, expected_type: str) -> list[tuple[str, str, str]]:
+def _extract_manifest_entries(
+    xml_bytes: bytes, source: str, expected_types: str | tuple[str, ...]
+) -> list[tuple[str, str, str]]:
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError as exc:
         raise ValueError(f"{source}: invalid XML: {exc}") from exc
     if root.tag != "manifest":
         raise ValueError(f"{source}: root tag is <{root.tag}>, expected <manifest>")
+    allowed = (expected_types,) if isinstance(expected_types, str) else tuple(expected_types)
     mtype = root.attrib.get("type")
-    if mtype != expected_type:
-        raise ValueError(f"{source}: type={mtype!r}, expected {expected_type!r}")
+    if mtype not in allowed:
+        expected_desc = " or ".join(repr(t) for t in allowed)
+        raise ValueError(f"{source}: type={mtype!r}, expected {expected_desc}")
 
     entries: list[tuple[str, str, str]] = []
     for hal in root.findall("hal"):
@@ -107,47 +116,46 @@ def _extract_manifest_entries(xml_bytes: bytes, source: str, expected_type: str)
 
 
 def verify_vintf(files: dict[str, tuple[int, bytes]]) -> list[str]:
+    """Verify the VINTF manifest Android recovery servicemanager actually reads.
+
+    Recovery's libvintf (VintfObjectRecovery) loads only
+    /system/etc/vintf/manifest.xml and /system/etc/vintf/manifest/*.xml,
+    forcing every fragment to type="device". Anything under
+    /vendor/etc/vintf is invisible there, so required declarations must live
+    in the /system tree.
+    """
     errors: list[str] = []
+    base_path = "system/etc/vintf/manifest.xml"
+    frag_prefix = "system/etc/vintf/manifest/"
 
-    for base_path, frag_prefix, expected_type, required in (
-        (
-            "system/etc/vintf/manifest.xml",
-            "system/etc/vintf/manifest/",
-            "framework",
-            REQUIRED_FRAMEWORK_HALS,
-        ),
-        (
-            "vendor/etc/vintf/manifest.xml",
-            "vendor/etc/vintf/manifest/",
-            "device",
-            REQUIRED_VENDOR_HALS,
-        ),
-    ):
-        if base_path not in files:
-            errors.append(f"missing base VINTF manifest: {base_path}")
+    if base_path not in files:
+        return [f"missing recovery base VINTF manifest: {base_path}"]
+
+    seen: dict[tuple[str, str, str], str] = {}
+    sources = [base_path] + sorted(
+        p for p in files if p.startswith(frag_prefix) and p.endswith(".xml")
+    )
+    for src in sources:
+        try:
+            parsed = _extract_manifest_entries(files[src][1], src, ("framework", "device"))
+        except ValueError as exc:
+            errors.append(str(exc))
             continue
+        for key in parsed:
+            if key in seen:
+                errors.append(
+                    f"duplicate VINTF HAL {key[0]}:{key[1]}/{key[2]} in {src} and {seen[key]}"
+                )
+            else:
+                seen[key] = src
 
-        seen: dict[tuple[str, str, str], str] = {}
-        sources = [base_path] + sorted(
-            p for p in files if p.startswith(frag_prefix) and p.endswith(".xml")
-        )
-        for src in sources:
-            try:
-                parsed = _extract_manifest_entries(files[src][1], src, expected_type)
-            except ValueError as exc:
-                errors.append(str(exc))
-                continue
-            for key in parsed:
-                if key in seen:
-                    errors.append(
-                        f"duplicate VINTF HAL {key[0]}:{key[1]}/{key[2]} in {src} and {seen[key]}"
-                    )
-                else:
-                    seen[key] = src
-
-        for (fmt, name), fqname in required.items():
-            if (fmt, name, fqname) not in seen:
-                errors.append(f"missing required VINTF HAL ({expected_type}): {fmt}:{name}/{fqname}")
+    required = {**REQUIRED_VENDOR_HALS, **REQUIRED_FRAMEWORK_HALS}
+    for (fmt, name), fqname in required.items():
+        if (fmt, name, fqname) not in seen:
+            errors.append(
+                f"missing required recovery VINTF HAL in {base_path} or {frag_prefix}*.xml: "
+                f"{fmt}:{name}/{fqname}"
+            )
 
     return errors
 
@@ -235,7 +243,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(
-        "   payload verified: VINTF base + fragments (no duplicates, KeyMint/Gatekeeper/Weaver/SE/OMAPI/Keystore2 declared), "
+        "   payload verified: recovery VINTF /system/etc/vintf base + fragments "
+        "(no duplicates, KeyMint/Gatekeeper/Weaver/SE/OMAPI/Keystore2 declared), "
         "fstab/twrp.flags syntax OK" + ("" if args.skip_elf else ", ELF symbol closures OK")
     )
     return 0

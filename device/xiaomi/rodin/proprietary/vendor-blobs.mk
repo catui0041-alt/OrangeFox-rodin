@@ -55,6 +55,9 @@ PRODUCT_COPY_FILES += $(foreach f,$(RODIN_BLOB_PATHS),\
 # directory", and the build dies at 99% in ramdisk_files-timestamp. Files for
 # the odm partition therefore go to system/ (visible at runtime whatever the
 # odm mount does), never to recovery/root/odm/**.
+# Recovery servicemanager uses VintfObjectRecovery, which reads only
+# /system/etc/vintf. These HAL declarations must therefore be installed under
+# recovery/root/system/etc/vintf/manifest, not under the ignored /vendor path.
 RODIN_BLOB_REMAP := \
     odm/bin/hw/vendor.xiaomi.hw.touchfeature-service-recovery:recovery/root/system/bin/vendor.xiaomi.hw.touchfeature-service-recovery \
     touch/lib64/android.frameworks.sensorservice-V1-ndk.so:recovery/root/system/lib64/rodin-touch/android.frameworks.sensorservice-V1-ndk.so \
@@ -74,11 +77,11 @@ RODIN_BLOB_REMAP := \
     odm/lib64/libtouchreport_alg_fts.so:recovery/root/system/lib64/rodin-touch/libtouchreport_alg_fts.so \
     odm/lib64/libtouchreport_hal.so:recovery/root/system/lib64/rodin-touch/libtouchreport_hal.so \
     odm/lib64/libtouchreport_sensor.so:recovery/root/system/lib64/rodin-touch/libtouchreport_sensor.so \
-    vendor/etc/vintf/manifest/android.hardware.gatekeeper-service.mitee.xml:recovery/root/vendor/etc/vintf/manifest/android.hardware.gatekeeper-service.mitee.xml \
-    vendor/etc/vintf/manifest/android.hardware.security.keymint-service.mitee.xml:recovery/root/vendor/etc/vintf/manifest/android.hardware.security.keymint-service.mitee.xml \
-    vendor/etc/vintf/manifest/android.hardware.security.secureclock-service.mitee.xml:recovery/root/vendor/etc/vintf/manifest/android.hardware.security.secureclock-service.mitee.xml \
-    vendor/etc/vintf/manifest/android.hardware.security.sharedsecret-service.mitee.xml:recovery/root/vendor/etc/vintf/manifest/android.hardware.security.sharedsecret-service.mitee.xml \
-    vendor/etc/vintf/manifest/android.hardware.weaver-service.nxp.xml:recovery/root/vendor/etc/vintf/manifest/android.hardware.weaver-service.nxp.xml
+    vendor/etc/vintf/manifest/android.hardware.gatekeeper-service.mitee.xml:recovery/root/system/etc/vintf/manifest/android.hardware.gatekeeper-service.mitee.xml \
+    vendor/etc/vintf/manifest/android.hardware.security.keymint-service.mitee.xml:recovery/root/system/etc/vintf/manifest/android.hardware.security.keymint-service.mitee.xml \
+    vendor/etc/vintf/manifest/android.hardware.security.secureclock-service.mitee.xml:recovery/root/system/etc/vintf/manifest/android.hardware.security.secureclock-service.mitee.xml \
+    vendor/etc/vintf/manifest/android.hardware.security.sharedsecret-service.mitee.xml:recovery/root/system/etc/vintf/manifest/android.hardware.security.sharedsecret-service.mitee.xml \
+    vendor/etc/vintf/manifest/android.hardware.weaver-service.nxp.xml:recovery/root/system/etc/vintf/manifest/android.hardware.weaver-service.nxp.xml
 
 PRODUCT_COPY_FILES += $(foreach r,$(RODIN_BLOB_REMAP),\
     $(if $(wildcard $(DEVICE_PATH)/proprietary/$(firstword $(subst :, ,$(r)))),\
