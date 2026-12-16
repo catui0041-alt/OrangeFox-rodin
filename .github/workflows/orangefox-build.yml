@@ -270,6 +270,9 @@ jobs:
           ( while sleep 60; do date -u '+%Y-%m-%dT%H:%M:%SZ sync heartbeat'; df -h "$GITHUB_WORKSPACE" | tail -1; done ) &
           heartbeat=$!
           trap 'kill "$heartbeat" 2>/dev/null || true' EXIT
+          sync_jobs="$(nproc)"
+          if [ "${sync_jobs}" -gt 16 ]; then sync_jobs=16; fi
+          echo "syncing with ${sync_jobs} parallel repo jobs"
           ok=0
           for attempt in 1 2 3; do
             # --no-manifest-update is required with a detached manifest. repo
@@ -278,7 +281,7 @@ jobs:
             # Without this flag, repo sync tries to fetch refs/heads/master and
             # fails before syncing any project. The checked-out manifest is
             # already the reviewed commit, so skipping its update is intended.
-            if repo sync -c -j4 --retry-fetches=3 --no-clone-bundle --no-tags \
+            if repo sync -c -j"${sync_jobs}" --retry-fetches=3 --no-clone-bundle --no-tags \
                  --optimized-fetch --no-manifest-update; then
               ok=1; break
             fi
@@ -391,7 +394,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: orangefox-rodin-ccache-${{ runner.os }}-fox_16.0-${{ env.MANIFEST_COMMIT }}
+          key: orangefox-rodin-ccache-${{ runner.os }}-fox_16.0-${{ hashFiles('device-tree/device/xiaomi/rodin/**', 'device-tree/.github/workflows/orangefox-build.yml') }}
           restore-keys: |
             orangefox-rodin-ccache-${{ runner.os }}-fox_16.0-
 
@@ -443,6 +446,12 @@ jobs:
           trap - EXIT
           test -d out/target/product/rodin/recovery/root
           echo "recovery root assembled"
+
+      - name: Show compiler cache statistics
+        if: always()
+        shell: bash
+        run: |
+          ccache -s || true
 
       - name: Assemble the OrangeFox vendor_boot
         shell: bash
@@ -569,4 +578,4 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: orangefox-rodin-ccache-${{ runner.os }}-fox_16.0-${{ env.MANIFEST_COMMIT }}
+          key: orangefox-rodin-ccache-${{ runner.os }}-fox_16.0-${{ hashFiles('device-tree/device/xiaomi/rodin/**', 'device-tree/.github/workflows/orangefox-build.yml') }}
