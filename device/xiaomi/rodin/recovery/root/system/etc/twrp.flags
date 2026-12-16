@@ -1,24 +1,37 @@
-# TWRP/PBRP flag overrides for rodin.
-# Syntax: <device>  flags=<flag>[;<flag>...]
-# These entries only add UI/backup behaviour; the mount rules stay in
-# recovery.fstab. Verify this file on the first boot of a new build: a device
-# path that does not match produces a harmless "no fstab entry" log line, not
-# a boot failure, but the affected partition will be hidden from the UI.
+# OrangeFox / TWRP partition flag definitions for Xiaomi rodin (MT6899).
+# Syntax: <mount_point> <fstype> <device> [<device2>] flags=<flag>[;<flag>...]
 
-/dev/block/by-name/userdata     flags=display="Data";backup=1;wipeingui;settingsstorage;mounttodecrypt;canbewiped
-/dev/block/by-name/rescue       flags=display="Cache";backup=1;wipeingui;canbewiped
-/dev/block/by-name/metadata     flags=display="Metadata";backup=1
-/dev/block/by-name/persist      flags=display="Persist";backup=1
-/dev/block/by-name/protect1     flags=display="Protect F";backup=1
-/dev/block/by-name/protect2     flags=display="Protect S";backup=1
+# Core data / metadata / cache partitions.
+/metadata           f2fs   /dev/block/by-name/metadata      flags=display="Metadata";backup=1
+/data               f2fs   /dev/block/by-name/userdata      flags=display="Data";fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized,keydirectory=/metadata/vold/metadata_encryption;backup=1;wipeingui;settingsstorage;canbewiped
+/cache              ext4   /dev/block/by-name/rescue        flags=display="Cache";backup=1;wipeingui;wipeduringfactoryreset;canbewiped
 
-# Images that users flash from recovery.
-/dev/block/by-name/boot         flags=display="Boot";backup=1;flashimg=1
-/dev/block/by-name/init_boot    flags=display="Init Boot";backup=1;flashimg=1
-/dev/block/by-name/vendor_boot  flags=display="Vendor Boot";backup=1;flashimg=1
-/dev/block/by-name/dtbo         flags=display="DTBO";backup=1;flashimg=1
-/dev/block/by-name/odmdtbo      flags=display="ODM DTBO";flashimg=1
-/dev/block/by-name/vbmeta       flags=display="VBMeta";flashimg=1
-/dev/block/by-name/vbmeta_system flags=display="VBMeta System";flashimg=1
-/dev/block/by-name/vbmeta_vendor flags=display="VBMeta Vendor";flashimg=1
-/dev/block/by-name/logo         flags=display="Logo";flashimg=1
+# A/B boot and verified-boot images.
+/boot               emmc   /dev/block/by-name/boot          flags=display="Boot";slotselect;backup=1;flashimg=1
+/init_boot          emmc   /dev/block/by-name/init_boot     flags=display="Init Boot";slotselect;backup=1;flashimg=1
+/vendor_boot        emmc   /dev/block/by-name/vendor_boot   flags=display="Vendor Boot";slotselect;backup=1;flashimg=1
+/dtbo               emmc   /dev/block/by-name/dtbo          flags=display="DTBO";slotselect;backup=1;flashimg=1
+/odmdtbo            emmc   /dev/block/by-name/odmdtbo       flags=display="ODM DTBO";slotselect;flashimg=1
+/vbmeta             emmc   /dev/block/by-name/vbmeta        flags=display="VBMeta";slotselect;backup=1;flashimg=1
+/vbmeta_system      emmc   /dev/block/by-name/vbmeta_system flags=display="VBMeta System";slotselect;backup=1;flashimg=1
+/vbmeta_vendor      emmc   /dev/block/by-name/vbmeta_vendor flags=display="VBMeta Vendor";slotselect;backup=1;flashimg=1
+/logo               emmc   /dev/block/by-name/logo          flags=display="Logo";backup=1;flashimg=1
+/misc               emmc   /dev/block/by-name/misc          flags=display="Misc";backup=1
+
+# Persistent calibration / NVRAM partitions.
+/mnt/vendor/persist   ext4 /dev/block/by-name/persist       flags=display="Persist";backup=1
+/persist_image        emmc /dev/block/by-name/persist       flags=display="Persist Image";backup=1;flashimg=1
+/mnt/vendor/protect_f ext4 /dev/block/by-name/protect1      flags=display="Protect F";backup=1
+/mnt/vendor/protect_s ext4 /dev/block/by-name/protect2      flags=display="Protect S";backup=1
+/mnt/vendor/nvdata    ext4 /dev/block/by-name/nvdata        flags=display="NVDATA";backup=1
+/mnt/vendor/nvcfg     ext4 /dev/block/by-name/nvcfg         flags=display="NVCFG";backup=1
+
+# Removable USB-OTG storage.
+/usb_otg            auto   /dev/block/sda1 /dev/block/sda   flags=display="USB-OTG";storage;wipeingui;removable
+
+# Flashable dynamic logical partition images.
+/system_image       emmc   /dev/block/mapper/system         flags=display="System Image";slotselect;backup=1;flashimg=1
+/vendor_image       emmc   /dev/block/mapper/vendor         flags=display="Vendor Image";slotselect;backup=1;flashimg=1
+/system_ext_image   emmc   /dev/block/mapper/system_ext     flags=display="System_EXT Image";slotselect;backup=1;flashimg=1
+/product_image      emmc   /dev/block/mapper/product        flags=display="Product Image";slotselect;backup=1;flashimg=1
+/odm_image          emmc   /dev/block/mapper/odm            flags=display="ODM Image";slotselect;backup=1;flashimg=1

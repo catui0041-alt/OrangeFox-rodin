@@ -54,6 +54,7 @@ SIGN=1
 STRIP_AVB_FSTAB=0
 BOTH_AVB=0
 KEEP_WORK=0
+SKIP_ELF_VERIFY=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -63,6 +64,7 @@ while [[ $# -gt 0 ]]; do
         --strip-avb-fstab) STRIP_AVB_FSTAB=1; shift ;;
         --both-avb) BOTH_AVB=1; shift ;;
         --keep-work) KEEP_WORK=1; shift ;;
+        --skip-elf-verify) SKIP_ELF_VERIFY=1; shift ;;
         -h|--help) sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -129,11 +131,15 @@ system/bin/init
 system/bin/recovery
 system/bin/linker64
 system/bin/keystore2
+system/bin/se_omapi
 system/bin/fastbootd
 system/lib64/libc.so
 system/lib64/libm.so
 system/lib64/libdl.so
 system/etc/recovery.fstab
+system/etc/twrp.flags
+system/etc/vintf/manifest.xml
+vendor/etc/vintf/manifest.xml
 twres/ui.xml
 "
 missing=""
@@ -159,16 +165,11 @@ if [[ -d "${ROOT}/lib/modules" && "${modules}" -gt 0 ]]; then
     python3 "${SCRIPT_DIR}/prepare_recovery_modules.py" "${ROOT}/lib/modules"
 fi
 
-echo "== packing the OrangeFox recovery fragment"
-"${MKBOOTFS}" "${ROOT}" | lz4 -l -12 --favor-decSpeed > "${WORK}/recovery.lz4"
-RECOVERY_SIZE="$(stat -c %s "${WORK}/recovery.lz4")"
-printf '   recovery fragment: %s bytes (LZ4 legacy)\n' "${RECOVERY_SIZE}"
-
 # ------------------------------------------------------- platform fragment
 # Verify the stock platform, sanitize duplicate stock-recovery files (including
 # system/etc/init/hw/init.rc and misplaced device VINTF manifests) on a
-# disposable copy, and recompress to zstd. Every normal-boot component and all
-# 244 stock kernel modules stay intact.
+# disposable copy, and verify the merged platform + recovery payload before
+# packing. Every normal-boot component and all 244 stock kernel modules stay intact.
 echo "== preparing and sanitizing the stock platform fragment"
 lz4 -d -f "${PLATFORM_RAMDISK}" "${WORK}/platform-raw.cpio" >/dev/null
 python3 - "${SCRIPT_DIR}" "${WORK}/platform-raw.cpio" <<'PY'
@@ -195,6 +196,18 @@ if b"mi_ext" not in entry[fstab]:
 print("   stock platform verified: 244 modules, %s with mi_ext" % fstab)
 PY
 python3 "${SCRIPT_DIR}/sanitize_platform_cpio.py" "${WORK}/platform-raw.cpio" "${WORK}/platform.cpio"
+
+echo "== verifying merged OrangeFox payload (VINTF, fstab/flags, ELF symbol closure)"
+verify_args=(--platform-cpio "${WORK}/platform.cpio" --recovery-root "${ROOT}")
+if [[ "${SKIP_ELF_VERIFY}" == "1" ]]; then
+    verify_args+=(--skip-elf)
+fi
+python3 "${SCRIPT_DIR}/verify_ofox_payload.py" "${verify_args[@]}"
+
+echo "== packing the OrangeFox recovery fragment"
+"${MKBOOTFS}" "${ROOT}" | lz4 -l -12 --favor-decSpeed > "${WORK}/recovery.lz4"
+RECOVERY_SIZE="$(stat -c %s "${WORK}/recovery.lz4")"
+printf '   recovery fragment: %s bytes (LZ4 legacy)\n' "${RECOVERY_SIZE}"
 
 emit_variant() {
     local sign_flag="$1"

@@ -30,11 +30,44 @@ def write(path: Path, text: str = "") -> None:
 
 def make_recovery_root(root: Path) -> None:
     write(root / "init.recovery.mt6899.rc", "on boot\n")
-    write(root / "system/etc/recovery.fstab", "/dev/block/by-name/userdata /data f2fs defaults 0 0\n")
+    (root / "system/etc").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(
+        DEVICE / "recovery/root/system/etc/recovery.fstab",
+        root / "system/etc/recovery.fstab",
+    )
+    shutil.copyfile(
+        DEVICE / "recovery/root/system/etc/twrp.flags",
+        root / "system/etc/twrp.flags",
+    )
+    (root / "system/etc/vintf/manifest").mkdir(parents=True, exist_ok=True)
+    (root / "vendor/etc/vintf/manifest").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(
+        DEVICE / "recovery/root/system/etc/vintf/manifest.xml",
+        root / "system/etc/vintf/manifest.xml",
+    )
+    shutil.copyfile(
+        DEVICE / "recovery/root/vendor/etc/vintf/manifest.xml",
+        root / "vendor/etc/vintf/manifest.xml",
+    )
+    for frag in (DEVICE / "proprietary/vendor/etc/vintf/manifest").glob("*.xml"):
+        shutil.copyfile(frag, root / "vendor/etc/vintf/manifest" / frag.name)
+    write(
+        root / "system/etc/vintf/manifest/android.system.keystore2-service.xml",
+        '<manifest version="1.0" type="framework"><hal format="aidl">'
+        '<name>android.system.keystore2</name><interface><name>IKeystoreService</name>'
+        '<instance>default</instance></interface></hal></manifest>\n',
+    )
+    write(
+        root / "vendor/etc/vintf/manifest/se_omapi.xml",
+        '<manifest version="1.0" type="device"><hal format="aidl">'
+        '<name>android.se.omapi</name><fqname>ISecureElementService/default</fqname>'
+        '</hal></manifest>\n',
+    )
     write(root / "twres/ui.xml", "<recovery>\n")
     for name in (
         "recovery",
         "keystore2",
+        "se_omapi",
         "fastbootd",
         "adbd",
         "linker64",
@@ -79,6 +112,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
                 str(self.root),
                 "--out-dir",
                 str(self.images),
+                "--skip-elf-verify",
                 *extra,
             ],
             cwd=REPO,

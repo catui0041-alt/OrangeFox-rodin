@@ -49,6 +49,7 @@ service rodin_weaver_nxp /vendor/bin/hw/android.hardware.weaver-service.nxp
 on fs
     mkdir /mnt/vendor/persist 0755 root root
     mount ext4 /dev/block/by-name/persist /mnt/vendor/persist ro noatime nosuid nodev wait noload
+    chmod 0666 /dev/kmsg
     chmod 0660 /dev/tee0
     chmod 0660 /dev/teepriv0
     chmod 0660 /dev/rpmb0
@@ -63,7 +64,7 @@ on fs
     chown system system /dev/mmcblk0rpmb
     chown system system /dev/0:0:0:49476
     chown system system /dev/ufs-bsg0
-    chown nfc radio /dev/nq-nci
+    chown nfc nfc /dev/nq-nci
     chown system secure_element /dev/p73
     setprop vendor.teefs_state ready
     setprop ro.hardware.gatekeeper mitee
@@ -72,5 +73,25 @@ on fs
 on property:init.svc.rodin_tee_supplicant=running
     start rodin_keymint_mitee
     start rodin_gatekeeper_mitee
+
+# Start Secure Element and NXP Weaver only after both tee-supplicant is up and
+# load-touch-modules.sh has loaded nxp_i2c.ko + p73.ko so /dev/nq-nci and
+# /dev/p73 exist when permissions are applied.
+on property:vendor.rodin.modules.ready=1 && property:init.svc.rodin_tee_supplicant=running
+    chmod 0660 /dev/nq-nci
+    chmod 0660 /dev/p73
+    chown nfc nfc /dev/nq-nci
+    chown system secure_element /dev/p73
     start rodin_secure_element
     start rodin_weaver_nxp
+
+# Release crypto daemons and /mnt/vendor/persist once all users are decrypted.
+on property:twrp.all.users.decrypted=true
+    stop keystore2
+    stop rodin_weaver_nxp
+    stop se_omapi
+    stop rodin_secure_element
+    stop rodin_gatekeeper_mitee
+    stop rodin_keymint_mitee
+    stop rodin_tee_supplicant
+    umount /mnt/vendor/persist

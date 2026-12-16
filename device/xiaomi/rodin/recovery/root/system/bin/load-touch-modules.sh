@@ -131,6 +131,18 @@ case "${MODE}" in
                 log "input: $(cat "${name_file}" 2>/dev/null || true)"
             done
         fi
+        if command -v getprop >/dev/null 2>&1; then
+            for svc in servicemanager keystore2 se_omapi rodin_tee_supplicant rodin_keymint_mitee rodin_gatekeeper_mitee rodin_secure_element rodin_weaver_nxp; do
+                log "svc ${svc}=$(getprop init.svc.${svc} 2>/dev/null || echo unset)"
+            done
+        fi
+        for node in /dev/tee0 /dev/teepriv0 /dev/rpmb0 /dev/p73 /dev/nq-nci /system/etc/vintf/manifest.xml /vendor/etc/vintf/manifest.xml; do
+            if [ -e "${node}" ]; then
+                log "present ${node}"
+            else
+                log "absent  ${node}"
+            fi
+        done
         set_prop_safe vendor.rodin.touch.ready 1
         exit 0
         ;;

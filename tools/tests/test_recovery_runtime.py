@@ -325,6 +325,57 @@ class SafetyTests(unittest.TestCase):
         mt_rc = (TOOLS.parent / "recovery/root/init.recovery.mt6899.rc").read_text()
         self.assertIn("write /sys/fs/selinux/enforce 0", mt_rc)
 
+    def test_vintf_and_fstab_payload_verification(self):
+        import verify_ofox_payload as vop
+
+        root = TOOLS.parent / "recovery/root"
+        prop_vintf = TOOLS.parent / "proprietary/vendor/etc/vintf/manifest"
+        files: dict[str, tuple[int, bytes]] = {}
+        mode = stat.S_IFREG | 0o644
+        for rel in (
+            "system/etc/vintf/manifest.xml",
+            "vendor/etc/vintf/manifest.xml",
+            "system/etc/twrp.flags",
+            "system/etc/recovery.fstab",
+        ):
+            files[rel] = (mode, (root / rel).read_bytes())
+        for frag in sorted(prop_vintf.glob("*.xml")):
+            files[f"vendor/etc/vintf/manifest/{frag.name}"] = (mode, frag.read_bytes())
+        # Simulate fox_16.0's generated framework keystore2 and vendor se_omapi fragments.
+        files["system/etc/vintf/manifest/android.system.keystore2-service.xml"] = (
+            mode,
+            b'<manifest version="1.0" type="framework"><hal format="aidl"><name>android.system.keystore2</name>'
+            b'<interface><name>IKeystoreService</name><instance>default</instance></interface></hal></manifest>',
+        )
+        files["vendor/etc/vintf/manifest/se_omapi.xml"] = (
+            mode,
+            b'<manifest version="1.0" type="device"><hal format="aidl"><name>android.se.omapi</name>'
+            b'<fqname>ISecureElementService/default</fqname></hal></manifest>',
+        )
+
+        self.assertEqual(vop.verify_vintf(files), [])
+        self.assertEqual(vop.verify_fstab_and_flags(files), [])
+
+        # Removing base vendor/etc/vintf/manifest.xml must fail (reproduces splash hang root cause).
+        broken = dict(files)
+        del broken["vendor/etc/vintf/manifest.xml"]
+        vintf_errors = vop.verify_vintf(broken)
+        self.assertTrue(any("vendor/etc/vintf/manifest.xml" in e for e in vintf_errors), vintf_errors)
+
+        # Duplicate HAL declaration across base and fragment must fail.
+        dup = dict(files)
+        dup["vendor/etc/vintf/manifest/dup.xml"] = (
+            mode,
+            b'<manifest version="8.0" type="device"><hal format="aidl">'
+            b'<name>android.hardware.secure_element</name><fqname>ISecureElement/eSE1</fqname></hal></manifest>',
+        )
+        dup_errors = vop.verify_vintf(dup)
+        self.assertTrue(any("duplicate VINTF HAL" in e for e in dup_errors), dup_errors)
+
+        board = (TOOLS.parent / "BoardConfig.mk").read_text()
+        self.assertIn("TW_INCLUDE_OMAPI := true", board)
+        self.assertIn("PLATFORM_SECURITY_PATCH := 2099-12-31", board)
+
     def test_tree_verifier_does_not_claim_revision_difference_proves_rejection(self):
         verifier = (TOOLS.parents[3] / "tools/verify-tree.sh").read_text()
         self.assertNotIn("every insmod of these will fail", verifier)

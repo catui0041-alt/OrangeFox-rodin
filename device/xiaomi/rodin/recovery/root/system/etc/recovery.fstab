@@ -23,9 +23,8 @@ odm_dlkm       /odm_dlkm        erofs  ro  wait,slotselect,avb,logical,first_sta
 odm_dlkm       /odm_dlkm        ext4   ro  wait,slotselect,avb,logical,first_stage_mount
 system_dlkm    /system_dlkm     erofs  ro  wait,slotselect,avb,logical,first_stage_mount
 system_dlkm    /system_dlkm     ext4   ro  wait,slotselect,avb,logical,first_stage_mount
-mi_ext         /mnt/vendor/mi_ext erofs ro wait,slotselect,avb=vbmeta,logical,first_stage_mount,nofail
-mi_ext         /mnt/vendor/mi_ext ext4  ro wait,slotselect,avb=vbmeta,logical,first_stage_mount,nofail
-/mnt/vendor/mi_ext /mi_ext      erofs  ro  bind,wait,nofail
+mi_ext         /mi_ext          erofs  ro  wait,slotselect,avb=vbmeta,logical,first_stage_mount,nofail
+mi_ext         /mi_ext          ext4   ro  wait,slotselect,avb=vbmeta,logical,first_stage_mount,nofail
 
 # Physical data / metadata partitions.
 /dev/block/by-name/metadata    /metadata   f2fs  noatime,nosuid,nodev,discard  wait,check,formattable,first_stage_mount
@@ -34,18 +33,14 @@ mi_ext         /mnt/vendor/mi_ext ext4  ro wait,slotselect,avb=vbmeta,logical,fi
 # Recovery uses the rescue partition as /cache on this board.
 /dev/block/by-name/rescue      /cache      ext4  noatime,nosuid,nodev,noauto_da_alloc,discard  wait,check,formattable
 
-# Vendor small partitions that TWRP exposes for backup/restore/repair.
+# Vendor small partitions that OrangeFox exposes for backup/restore/repair.
 /dev/block/by-name/protect1    /mnt/vendor/protect_f  ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
 /dev/block/by-name/protect2    /mnt/vendor/protect_s  ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
 /dev/block/by-name/nvdata      /mnt/vendor/nvdata     ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
 /dev/block/by-name/nvcfg       /mnt/vendor/nvcfg      ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
 /dev/block/by-name/persist     /mnt/vendor/persist    ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
 
-# Removable storage (OTG is host mode on this device).
-/devices/platform/soc/11240000.mmc*                        auto  auto  defaults  voldmanaged=sdcard1:auto,encryptable=userdata
-/devices/platform/usb_xhci*                                auto  vfat  defaults  voldmanaged=usbotg:auto
-/devices/platform/soc/11201000.usb0/11200000.xhci*         auto  vfat  defaults  voldmanaged=usbotg:auto
-/devices/platform/soc/11211000.usb1/11210000.xhci*         auto  vfat  defaults  voldmanaged=usbotg:auto
+# Removable USB-OTG storage is configured via /usb_otg in twrp.flags.
 
 # Flashable partitions (all present on rodin's by-name map).
 /dev/block/by-name/boot            /boot            emmc  defaults  first_stage_mount,nofail,slotselect

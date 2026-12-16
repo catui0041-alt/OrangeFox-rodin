@@ -72,7 +72,9 @@ PRODUCT_COPY_FILES += \
     $(DEVICE_PATH)/recovery/root/init.recovery.usb.rc:recovery/root/init.recovery.usb.rc \
     $(DEVICE_PATH)/recovery/root/init.recovery.mitee.rc:recovery/root/init.recovery.mitee.rc \
     $(RODIN_RECOVERY_ETC)/recovery.fstab:recovery/root/system/etc/recovery.fstab \
-    $(RODIN_RECOVERY_ETC)/twrp.flags:recovery/root/system/etc/twrp.flags
+    $(RODIN_RECOVERY_ETC)/twrp.flags:recovery/root/system/etc/twrp.flags \
+    $(RODIN_RECOVERY_ETC)/vintf/manifest.xml:recovery/root/system/etc/vintf/manifest.xml \
+    $(DEVICE_PATH)/recovery/root/vendor/etc/vintf/manifest.xml:recovery/root/vendor/etc/vintf/manifest.xml
 
 # first_stage_ramdisk fstab (used while the vendor ramdisk mounts partitions
 # before the recovery UI starts).

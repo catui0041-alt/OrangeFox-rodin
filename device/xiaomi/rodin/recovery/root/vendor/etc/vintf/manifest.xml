@@ -1,0 +1,24 @@
+<!--
+    Device VINTF manifest for OrangeFox recovery on Xiaomi rodin (MT6899).
+    Required by Android libvintf (VintfObject::fetchDeviceHalManifest) so that
+    vendor HAL fragments under /vendor/etc/vintf/manifest/ (KeyMint 3.0,
+    SecureClock, SharedSecret, Gatekeeper, NXP Weaver, OMAPI, Health, Boot)
+    are discovered and allowed to register with servicemanager.
+
+    HALs declared in individual /vendor/etc/vintf/manifest/*.xml fragments are
+    intentionally omitted here to prevent libvintf duplicate-entry errors.
+-->
+<manifest version="8.0" type="device" target-level="202404">
+    <hal format="aidl">
+        <name>android.hardware.secure_element</name>
+        <fqname>ISecureElement/eSE1</fqname>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.boot</name>
+        <transport>hwbinder</transport>
+        <fqname>@1.2::IBootControl/default</fqname>
+    </hal>
+    <sepolicy>
+        <version>202404</version>
+    </sepolicy>
+</manifest>
