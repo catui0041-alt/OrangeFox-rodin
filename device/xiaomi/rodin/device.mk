@@ -69,6 +69,7 @@ RODIN_RECOVERY_ETC := $(DEVICE_PATH)/recovery/root/system/etc
 
 PRODUCT_COPY_FILES += \
     $(DEVICE_PATH)/recovery/root/init.recovery.mt6899.rc:recovery/root/init.recovery.mt6899.rc \
+    $(DEVICE_PATH)/recovery/root/init.recovery.usb.rc:recovery/root/init.recovery.usb.rc \
     $(DEVICE_PATH)/recovery/root/init.recovery.mitee.rc:recovery/root/init.recovery.mitee.rc \
     $(RODIN_RECOVERY_ETC)/recovery.fstab:recovery/root/system/etc/recovery.fstab \
     $(RODIN_RECOVERY_ETC)/twrp.flags:recovery/root/system/etc/twrp.flags

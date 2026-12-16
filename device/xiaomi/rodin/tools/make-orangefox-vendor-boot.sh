@@ -154,17 +154,24 @@ if [[ -d "${ROOT}/lib/modules" ]]; then
 fi
 (( modules <= 7 )) || die "the recovery fragment carries ${modules} modules; expected at most 7"
 
+if [[ -d "${ROOT}/lib/modules" && "${modules}" -gt 0 ]]; then
+    echo "== guarding recovery SCP/touch kernel modules by ELF symbol"
+    python3 "${SCRIPT_DIR}/prepare_recovery_modules.py" "${ROOT}/lib/modules"
+fi
+
 echo "== packing the OrangeFox recovery fragment"
 "${MKBOOTFS}" "${ROOT}" | lz4 -l -12 --favor-decSpeed > "${WORK}/recovery.lz4"
 RECOVERY_SIZE="$(stat -c %s "${WORK}/recovery.lz4")"
 printf '   recovery fragment: %s bytes (LZ4 legacy)\n' "${RECOVERY_SIZE}"
 
 # ------------------------------------------------------- platform fragment
-# Recompress the stock platform to zstd after proving that the file really is
-# the firmware table, not a regenerated AOSP one. Every cpio member is kept.
-echo "== preparing the stock platform fragment"
-lz4 -d -f "${PLATFORM_RAMDISK}" "${WORK}/platform.cpio" >/dev/null
-python3 - "${SCRIPT_DIR}" "${WORK}/platform.cpio" <<'PY'
+# Verify the stock platform, sanitize duplicate stock-recovery files (including
+# system/etc/init/hw/init.rc and misplaced device VINTF manifests) on a
+# disposable copy, and recompress to zstd. Every normal-boot component and all
+# 244 stock kernel modules stay intact.
+echo "== preparing and sanitizing the stock platform fragment"
+lz4 -d -f "${PLATFORM_RAMDISK}" "${WORK}/platform-raw.cpio" >/dev/null
+python3 - "${SCRIPT_DIR}" "${WORK}/platform-raw.cpio" <<'PY'
 import os
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -187,6 +194,7 @@ if b"mi_ext" not in entry[fstab]:
     raise SystemExit("error: %s has no mi_ext entry" % fstab)
 print("   stock platform verified: 244 modules, %s with mi_ext" % fstab)
 PY
+python3 "${SCRIPT_DIR}/sanitize_platform_cpio.py" "${WORK}/platform-raw.cpio" "${WORK}/platform.cpio"
 
 emit_variant() {
     local sign_flag="$1"

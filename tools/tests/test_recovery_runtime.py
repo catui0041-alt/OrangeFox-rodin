@@ -300,6 +300,31 @@ class SafetyTests(unittest.TestCase):
         self.assertNotIn("avb_keys=", stripped)
         self.assertIn("fileencryption=aes-256-xts", stripped)
 
+    def test_prepare_recovery_modules_guards_scp_and_touch_by_elf_symbol(self):
+        import shutil
+        import prepare_recovery_modules as prm
+
+        mod_src = TOOLS.parent / "prebuilt/modules"
+        with tempfile.TemporaryDirectory() as work:
+            dst = Path(work) / "modules"
+            shutil.copytree(mod_src, dst)
+            notes = prm.prepare_directory(dst)
+            self.assertEqual(len(notes), 13)
+            self.assertTrue(any(n.startswith("scp.ko:init_module@") for n in notes))
+            self.assertTrue(any(n.startswith("goodix_core_rodin.ko:scp_tp_init@") for n in notes))
+            self.assertTrue(any(n.startswith("focaltech_touch_rodin.ko:scp_tp_init@") for n in notes))
+            # Second pass must be idempotent.
+            notes2 = prm.prepare_directory(dst)
+            self.assertTrue(all("already guarded" in n for n in notes2))
+
+    def test_usb_rc_arms_mt6899_controller_and_starts_adb_early(self):
+        usb_rc = (TOOLS.parent / "recovery/root/init.recovery.usb.rc").read_text()
+        self.assertIn("11201000.usb0-role-switch/role device", usb_rc)
+        self.assertIn("setprop sys.usb.config adb", usb_rc)
+        self.assertIn('write /config/usb_gadget/g1/UDC "none"', usb_rc)
+        mt_rc = (TOOLS.parent / "recovery/root/init.recovery.mt6899.rc").read_text()
+        self.assertIn("write /sys/fs/selinux/enforce 0", mt_rc)
+
     def test_tree_verifier_does_not_claim_revision_difference_proves_rejection(self):
         verifier = (TOOLS.parents[3] / "tools/verify-tree.sh").read_text()
         self.assertNotIn("every insmod of these will fail", verifier)

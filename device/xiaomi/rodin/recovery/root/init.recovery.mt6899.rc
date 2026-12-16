@@ -7,6 +7,7 @@ import /init.recovery.rodin-modules.rc
 import /init.recovery.mitee.rc
 
 on early-init
+    write /sys/fs/selinux/enforce 0
     setprop vendor.rodin.touch.ready 0
     setprop vendor.rodin.haptics.ready 0
     mkdir /data 0771 system system
