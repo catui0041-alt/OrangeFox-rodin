@@ -4,9 +4,11 @@
 #
 # The AOSP profile is a separate vendor/recovery environment: an AOSP ROM ships
 # its own vendor_boot with a platform ramdisk and bootconfig that do not match
-# the HyperOS firmware. This extracts those two inputs from the ROM's own
-# vendor_boot.img (64 MiB, header v4) so make-vendor-boot.sh can build the AOSP
-# AVB-enabled/disabled pair without ever mixing the two platform layouts.
+# the HyperOS firmware. This extracts those inputs from the ROM's own
+# vendor_boot.img (64 MiB, header v4) into prebuilt/aosp/ so the profile-aware
+# packers can build the AOSP AVB-enabled/disabled pair without ever mixing the
+# two platform layouts. A pinned HyperOS stock image, platform CPIO or AVB
+# fingerprint is rejected before anything is written.
 #
 # Usage:
 #   bash device/xiaomi/rodin/tools/import-aosp-vendor-boot.sh <vendor_boot.img>
@@ -21,11 +23,18 @@ SOURCE="${1:-}"
 [[ -n "${SOURCE}" ]] || { echo "usage: $0 <vendor_boot.img from the AOSP ROM>" >&2; exit 2; }
 [[ -f "${SOURCE}" ]] || { echo "error: ${SOURCE} does not exist" >&2; exit 1; }
 
+# Reject the HyperOS baselines and any image sharing their platform bytes or
+# AVB fingerprint before touching prebuilt/aosp/.
+python3 "${SCRIPT_DIR}/vendor_boot_profiles.py" check-aosp-source "${SOURCE}"
+
 SIZE="$(stat -c %s "${SOURCE}")"
-[[ "${SIZE}" -eq 67108864 ]] || \
-    echo "warning: ${SOURCE} is ${SIZE} bytes, expected 67108864 (a full vendor_boot partition)" >&2
+[[ "${SIZE}" -eq 67108864 ]] || {
+    echo "error: ${SOURCE} is ${SIZE} bytes, expected 67108864 (a full vendor_boot partition)" >&2
+    exit 1
+}
 
 mkdir -p "${DEST}"
+trap 'rm -f "${DEST}/vendor_ramdisk00.tmp" "${DEST}/bootconfig.tmp"' EXIT
 
 echo "== extracting the platform ramdisk"
 python3 "${SCRIPT_DIR}/vendor_boot_tool.py" extract-ramdisk "${SOURCE}" \
@@ -59,4 +68,4 @@ echo
 echo "== imported into ${DEST#"${DEVICE_DIR}"/}"
 sha256sum "${DEST}/vendor_ramdisk00" "${DEST}/bootconfig" "${DEST}/vendor_boot_stock.img"
 echo
-echo "Now build:  bash ${SCRIPT_DIR#"${DEVICE_DIR}/"} --profile all"
+echo "Now build OrangeFox:  bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh --profile aosp"

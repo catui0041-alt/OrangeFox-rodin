@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Sanitize a disposable stock platform CPIO for OrangeFox recovery on rodin.
 
-The stock Global OS3.0.302.0.WOJMIXM platform ramdisk ships both the first-stage
-normal-boot environment (244 kernel modules, fstab.mt6899, first-stage init,
-linker, firmware, BootControl) AND a complete stock MIUI recovery userspace
-(`system/etc/init/hw/init.rc`, `miui.factoryreset.rc`, duplicate recovery
-binaries, and misplaced `type="device"` VINTF manifests under `/system`).
+The stock HyperOS 3 and 4 platform ramdisks (Global and China) ship both the
+first-stage normal-boot environment (244 OS3 / 247 OS4 kernel modules,
+fstab.mt6899, first-stage init, linker, firmware, BootControl) AND a complete
+stock MIUI recovery userspace (`system/etc/init/hw/init.rc`,
+`miui.factoryreset.rc`, duplicate recovery binaries, and misplaced
+`type="device"` VINTF manifests under `/system`).
 
 Because Android's second-stage `init` prefers `/system/etc/init/hw/init.rc` over
 OrangeFox's `/init.rc`, and because `type="device"` VINTF fragments under
@@ -13,11 +14,13 @@ OrangeFox's `/init.rc`, and because `type="device"` VINTF fragments under
   1. Relocates `system/etc/vintf/manifest/android.hardware.boot-service.mtk.xml`
      to `vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml`.
   2. Drops only the verified duplicate stock-recovery payload while preserving
-     every normal-boot component, all 244 kernel modules, `fstab.mt6899`,
-     `mi_ext`, and MediaTek's AIDL BootControl binary (`libmtk_bsg.so`).
+     every normal-boot component, every kernel module (count pinned per
+     profile: 244 for OS3, 247 for OS4), `fstab.mt6899`, `mi_ext`, and
+     MediaTek's AIDL BootControl binary (`libmtk_bsg.so`).
   3. Verifies all invariants on the output CPIO before writing it.
 
-The committed stock `prebuilt/vendor_ramdisk00` is never modified.
+The committed stock `prebuilt/vendor_ramdisk00` and profile inputs are never
+modified.
 """
 
 from __future__ import annotations
@@ -125,7 +128,11 @@ def rewrite_entry_name(header: bytes, new_name: str, payload: bytes) -> bytes:
     return bytes(out)
 
 
-def sanitize_platform_cpio(cpio_data: bytes) -> tuple[bytes, dict[str, int]]:
+def sanitize_platform_cpio(
+    cpio_data: bytes, expected_modules: int = 244
+) -> tuple[bytes, dict[str, int]]:
+    if expected_modules <= 0:
+        raise ValueError("expected module count must be positive")
     out = bytearray()
     pos = 0
     total = len(cpio_data)
@@ -210,8 +217,10 @@ def sanitize_platform_cpio(cpio_data: bytes) -> tuple[bytes, dict[str, int]]:
     if b"mi_ext" not in kept_payloads.get("first_stage_ramdisk/fstab.mt6899", b""):
         raise ValueError("sanitized platform fstab.mt6899 lost mi_ext")
     ko_count = sum(1 for n in kept_names if n.startswith("lib/modules/") and n.endswith(".ko"))
-    if ko_count != 244:
-        raise ValueError(f"sanitized platform expected 244 modules, got {ko_count}")
+    if ko_count != expected_modules:
+        raise ValueError(
+            f"sanitized platform expected {expected_modules} modules, got {ko_count}"
+        )
     for name, body in kept_payloads.items():
         if name.startswith("system/etc/vintf/manifest/") and b'type="device"' in body:
             raise ValueError(f"device VINTF fragment remains under /system: {name}")
@@ -229,10 +238,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("input_cpio", help="Uncompressed stock platform CPIO")
     ap.add_argument("output_cpio", help="Sanitized platform CPIO output path")
+    ap.add_argument("--expected-modules", type=int, default=244,
+                    help="Exact kernel module count the profile must preserve (244 OS3, 247 OS4)")
     args = ap.parse_args(argv)
 
     raw = Path(args.input_cpio).read_bytes()
-    sanitized, stats = sanitize_platform_cpio(raw)
+    sanitized, stats = sanitize_platform_cpio(raw, expected_modules=args.expected_modules)
     Path(args.output_cpio).write_bytes(sanitized)
     saved_kib = (stats["bytes_before"] - stats["bytes_after"]) // 1024
     print(

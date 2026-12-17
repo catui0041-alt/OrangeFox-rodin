@@ -54,6 +54,18 @@ on:
         options:
           - none
           - avrea-disk-ofox-200gb
+      profiles:
+        description: Firmware profile(s) to build (per-profile isolated outputs)
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - os3_global
+          - os3_cn
+          - os4_global
+          - os4_cn
+          - aosp
       sign_image:
         description: Add the unsigned AVB hash footer (stock NONE shape, no test key)
         required: true
@@ -179,7 +191,14 @@ jobs:
           for f in \
             device/xiaomi/rodin/prebuilt/vendor_boot_stock.img \
             device/xiaomi/rodin/prebuilt/vendor_ramdisk00 \
-            device/xiaomi/rodin/prebuilt/dtb/mt6899-rodin.dtb
+            device/xiaomi/rodin/prebuilt/dtb/mt6899-rodin.dtb \
+            device/xiaomi/rodin/prebuilt/vendor_boot_profiles.json \
+            device/xiaomi/rodin/prebuilt/profiles/os3_cn/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os3_cn/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os4_global/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os4_global/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os4_cn/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os4_cn/platform.cpio.zst
           do
             if [ ! -s "${tree}/${f}" ]; then
               echo "::error::missing ${f}. Run device/xiaomi/rodin/tools/extract-prebuilts.sh against a firmware dump and commit the result."
@@ -188,6 +207,7 @@ jobs:
           done
           [ "${missing}" -eq 0 ]
           test "$(stat -c %s "$tree/device/xiaomi/rodin/prebuilt/vendor_boot_stock.img")" -eq 67108864
+          python3 "$tree/device/xiaomi/rodin/tools/vendor_boot_profiles.py" check-manifest --skip-optional
           echo "prebuilts present"
 
       - name: Verify the device tree is self-consistent
@@ -468,11 +488,13 @@ jobs:
           fi
           if [ "${{ inputs.keep_work }}" = "true" ]; then flags="$flags --keep-work"; fi
           # Run through bash: the device tree is committed from a phone
-          # filesystem with no executable bit to preserve. The packer copies the
-          # recovery root, keeps the stock platform/DTB/footer, and publishes
-          # both AVB-ENABLED and AVB-DISABLED (stripped first-stage AVB) images
-          # only after every check passes.
+          # filesystem with no executable bit to preserve. The packer validates
+          # every selected firmware profile against its own pinned stock image,
+          # platform, module count/vermagic and AVB fingerprint, then publishes
+          # per-profile AVB-ENABLED and/or AVB-DISABLED images only after every
+          # check passes. Optional AOSP is skipped unless imported.
           bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh $flags \
+            --profile "${{ inputs.profiles }}" \
             --out-dir "out/target/product/rodin" \
             2>&1 | tee -a "$GITHUB_WORKSPACE/orangefox-build.log"
 
@@ -481,30 +503,63 @@ jobs:
         working-directory: ${{ env.FOX_TOP }}
         run: |
           set -euo pipefail
-          images=(
-            "out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-DISABLED.img"
-          )
-          if [ "${{ inputs.sign_image }}" != "false" ]; then
-            images=(
-              "out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-ENABLED.img"
-              "out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-DISABLED.img"
-            )
-          fi
-          for image in "${images[@]}"; do
-            test -f "$image"
-            test "$(stat -c %s "$image")" -eq 67108864
-            test -f "${image}.sha256"
-            ( cd "$(dirname "$image")" && sha256sum --check --strict "$(basename "$image").sha256" )
-            python3 "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/vendor_boot_tool.py" info "$image"
-          done
+          images_dir="out/target/product/rodin"
+          tsv="${images_dir}/RODIN-ORANGEFOX-OUTPUTS.tsv"
+          test -f "$tsv"
+          test -f "${images_dir}/RODIN-ORANGEFOX-SHA256SUMS.txt"
+          test -f "${images_dir}/RODIN-ORANGEFOX-BUILD.md"
+          ( cd "$images_dir" && sha256sum --check --strict RODIN-ORANGEFOX-SHA256SUMS.txt )
           avbtool="out/host/linux-x86/bin/avbtool"
           if [ "${{ inputs.sign_image }}" != "false" ]; then
             test -x "$avbtool"
-            image="out/target/product/rodin/vendor_boot-rodin-orangefox-AVB-ENABLED.img"
-            verify_dir="$(mktemp -d)"
-            cp -f "$image" "$verify_dir/vendor_boot.img"
-            "$avbtool" verify_image --image "$verify_dir/vendor_boot.img"
-            rm -rf "$verify_dir"
+          fi
+          rows=0
+          while IFS=$'\t' read -r profile variant basename sha stock_source stock_sha fingerprint platform_source platform_cpio_sha modules vermagic bootconfig_bytes stripped_avb_fstab; do
+            [ "$profile" = "profile" ] && continue
+            [ -n "$profile" ] || continue
+            rows=$((rows + 1))
+            image="${images_dir}/${basename}"
+            test -f "$image"
+            test "$(stat -c %s "$image")" -eq 67108864
+            test -f "${image}.sha256"
+            ( cd "$images_dir" && sha256sum --check --strict "${basename}.sha256" )
+            test "$(sha256sum "$image" | cut -d' ' -f1)" = "$sha"
+            python3 "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/vendor_boot_tool.py" info "$image"
+            verify_flags=()
+            if [ "$stripped_avb_fstab" = "1" ]; then
+              verify_flags+=(--strip-avb-fstab)
+            else
+              verify_flags+=(--no-strip-avb-fstab)
+            fi
+            python3 "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/vendor_boot_profiles.py" \
+              verify-image --profile "$profile" --variant "$variant" \
+              --image "$image" "${verify_flags[@]}"
+            if [ "$variant" = "ENABLED" ]; then
+              test "$stripped_avb_fstab" = "0"
+              verify_dir="$(mktemp -d)"
+              cp -f "$image" "$verify_dir/vendor_boot.img"
+              "$avbtool" verify_image --image "$verify_dir/vendor_boot.img"
+              rm -rf "$verify_dir"
+            else
+              test "$stripped_avb_fstab" = "1"
+            fi
+          done < "$tsv"
+          test "$rows" -gt 0
+          # Cross-check the promised shape of the selected sign_image mode.
+          if [ "${{ inputs.sign_image }}" = "false" ]; then
+            if awk -F'\t' 'NR > 1 && ($2 != "DISABLED" || $13 != "1") { bad=1 } END { exit bad ? 1 : 0 }' "$tsv"; then
+              :
+            else
+              echo "::error::unsigned run produced a non-DISABLED or unstripped variant"
+              exit 1
+            fi
+          else
+            for p in $(awk -F'\t' 'NR > 1 {print $1}' "$tsv" | sort -u); do
+              awk -F'\t' -v p="$p" 'NR > 1 && $1 == p { if ($2 == "ENABLED" && $13 == "0") en=1; if ($2 == "DISABLED" && $13 == "1") dis=1 } END { exit !(en && dis) }' "$tsv" || {
+                echo "::error::profile ${p} is missing its AVB-ENABLED/AVB-DISABLED pair"
+                exit 1
+              }
+            done
           fi
 
       - name: Collect the artifact
@@ -513,15 +568,19 @@ jobs:
           RUNNER_LABEL: ${{ inputs.runner }}
           DISK_LABEL: ${{ inputs.disk }}
           BUILD_JOBS: ${{ inputs.build_jobs }}
+          PROFILES_SELECTION: ${{ inputs.profiles }}
         run: |
           set -euo pipefail
           install -d "$GITHUB_WORKSPACE/artifacts"
           cp -f "$FOX_TOP/out/target/product/rodin"/vendor_boot-rodin-orangefox-*.img* \
             "$GITHUB_WORKSPACE/artifacts/"
-          if [ -f "$FOX_TOP/out/target/product/rodin/RODIN-ORANGEFOX-SHA256SUMS.txt" ]; then
-            cp -f "$FOX_TOP/out/target/product/rodin/RODIN-ORANGEFOX-SHA256SUMS.txt" \
-              "$GITHUB_WORKSPACE/artifacts/"
-          fi
+          for f in \
+            RODIN-ORANGEFOX-SHA256SUMS.txt \
+            RODIN-ORANGEFOX-OUTPUTS.tsv \
+            RODIN-ORANGEFOX-BUILD.md
+          do
+            cp -f "$FOX_TOP/out/target/product/rodin/$f" "$GITHUB_WORKSPACE/artifacts/"
+          done
           {
             echo "OrangeFox R12.0 / fox_16.0 build for rodin"
             echo "- device tree commit: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
@@ -534,13 +593,24 @@ jobs:
             echo "- runner: ${RUNNER_LABEL}"
             echo "- persistent disk: ${DISK_LABEL}"
             echo "- build jobs: ${BUILD_JOBS} (0 = auto)"
+            echo "- requested profiles: ${PROFILES_SELECTION}"
             echo "- run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo ""
             echo "NOT APPROVED FOR FLASHING: CI success does not prove hardware boot,"
             echo "FBE, touch, display, USB, Fastbootd or normal Android boot."
-            echo "The image keeps the stock Global OS3.0.302.0.WOJMIXM platform fragment,"
-            echo "DTB/wrapper and unsigned AVB hash footer; only the recovery fragment is new."
-            echo "Keep the matching stock vendor_boot rollback and agree one test first."
+            echo ""
+            echo "Product identity (from twrp_rodin.mk, recovery build properties only; NOT vendor_boot AVB identity):"
+            grep -E '^[[:space:]]*(BUILD_FINGERPRINT|PRIVATE_BUILD_DESC)[[:space:]]*:=' \
+              "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/twrp_rodin.mk" || true
+            echo ""
+            echo "Per-profile verified inputs and outputs (see RODIN-ORANGEFOX-BUILD.md):"
+            cat "$FOX_TOP/out/target/product/rodin/RODIN-ORANGEFOX-OUTPUTS.tsv"
+            echo ""
+            echo "Every image keeps its own selected stock platform fragment, DTB/wrapper,"
+            echo "bootconfig and unsigned AVB hash footer copied from that profile's stock"
+            echo "baseline; only the recovery fragment is new. Never mix Global/China or"
+            echo "OS3/OS4 inputs. Keep each profile's matching stock vendor_boot rollback"
+            echo "and agree one test first."
             echo "This is an unofficial OrangeFox build for the POCO X7 Pro / Redmi Turbo 4."
           } > "$GITHUB_WORKSPACE/artifacts/build-info.md"
 

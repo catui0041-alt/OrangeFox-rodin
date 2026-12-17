@@ -47,6 +47,18 @@ required=(
     "device/xiaomi/rodin/tools/make-vendor-boot.sh"
     "device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh"
     "device/xiaomi/rodin/tools/patch-vendor-boot-dtb.py"
+    "device/xiaomi/rodin/tools/vendor_boot_profiles.py"
+    "device/xiaomi/rodin/tools/sanitize_platform_cpio.py"
+    "device/xiaomi/rodin/tools/strip_fstab_avb.py"
+    "device/xiaomi/rodin/tools/verify_ofox_payload.py"
+    "device/xiaomi/rodin/tools/import-aosp-vendor-boot.sh"
+    "device/xiaomi/rodin/prebuilt/vendor_boot_profiles.json"
+    "device/xiaomi/rodin/prebuilt/profiles/os3_cn/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/os3_cn/vendor_boot_stock.img.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/os4_global/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/os4_global/vendor_boot_stock.img.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/os4_cn/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/os4_cn/vendor_boot_stock.img.zst"
     "device/xiaomi/rodin/prebuilt/README.md"
     "tools/setup-swap.sh"
     ".github/workflows/orangefox-build.yml"
@@ -374,7 +386,7 @@ while IFS= read -r line; do
     [[ "${line}" =~ ^[[:space:]]*# ]] && continue
     [[ "${line}" == *"sha256sum --check"* ]] || continue
     sha_lines=$((sha_lines + 1))
-    [[ "${line}" == *'cd "$(dirname'* ]] || sha_offenders=$((sha_offenders + 1))
+    [[ "${line}" == *'cd "$(dirname'* || "${line}" == *'cd "$images_dir"'* ]] || sha_offenders=$((sha_offenders + 1))
 done < "${workflow}"
 if (( sha_lines == 0 )); then
     fail "the workflow never verifies the checksum of the built image"
@@ -574,6 +586,97 @@ first_stage_ramdisk/fstab.mt6899
             fi
         fi
     fi
+
+note "firmware profiles"
+# Every firmware generation/region is an isolated profile: its own stock
+# vendor_boot image, AVB footer fingerprint, platform CPIO and rollback
+# baseline. The packer must resolve these from the manifest and never mix
+# files from another profile. This validates the committed inputs and the
+# static wiring; it is not hardware boot evidence.
+ofox_script="${DEVICE_DIR}/tools/make-orangefox-vendor-boot.sh"
+if python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest --skip-optional >/dev/null 2>&1; then
+    pass "all committed HyperOS profiles validate against their pinned stock/platform baselines"
+else
+    fail "profile manifest validation failed"
+    python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest --skip-optional || true
+fi
+if python3 - "${DEVICE_DIR}/prebuilt/vendor_boot_profiles.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+p = data["profiles"]
+expected = {"os3_global", "os3_cn", "os4_global", "os4_cn", "aosp"}
+assert set(p) == expected, sorted(p)
+assert p["aosp"].get("optional") is True
+for name in expected - {"aosp"}:
+    assert p[name]["kind"] == "hos", name
+    assert p[name]["module_count"] in (244, 247), name
+    assert p[name]["avb_fingerprint"], name
+aosp = p["aosp"]
+assert aosp["kind"] == "aosp"
+assert aosp["platform"] == "prebuilt/aosp/vendor_ramdisk00"
+assert aosp["platform"] != p["os3_global"]["platform"]
+PY
+then
+    pass "the profile manifest declares the four HOS profiles and a separate optional AOSP profile"
+else
+    fail "the profile manifest is missing a required profile or lets AOSP share the HOS platform"
+fi
+ofox_missing=""
+for needle in \
+    '--profile' \
+    'vendor_boot_profiles.py' \
+    'sanitize_platform_cpio.py' \
+    '--expected-modules' \
+    'verify_ofox_payload.py' \
+    'strip_fstab_avb.py' \
+    'first_stage_ramdisk/system/etc/fstab.mt6899' \
+    'RODIN-ORANGEFOX-OUTPUTS.tsv' \
+    'RODIN-ORANGEFOX-BUILD.md' \
+    'vendor_boot-rodin-orangefox-${PID}-AVB-${label}.img' \
+    'AVB_FOOTER_RESERVE=69632' \
+    'COMBINED_RAMDISK_LIMIT=62000000' \
+    'zstd -19 -T1 -q -f' \
+    '--bootconfig'; do
+    grep -qF -- "${needle}" "${ofox_script}" || ofox_missing="${ofox_missing} ${needle}"
+done
+if [[ -z "${ofox_missing}" ]]; then
+    pass "the OrangeFox packer is profile-aware and validates every input/output"
+else
+    fail "make-orangefox-vendor-boot.sh is missing:${ofox_missing}"
+fi
+ofox_code="$(grep -v '^[[:space:]]*#' "${ofox_script}")"
+if grep -q -- '--key' <<< "${ofox_code}" ||
+   grep -q -- '--algorithm SHA256_RSA' <<< "${ofox_code}" ||
+   grep -q 'testkey_rsa' <<< "${ofox_code}"; then
+    fail "make-orangefox-vendor-boot.sh signs with a key instead of the stock unsigned footer shape"
+else
+    pass "make-orangefox-vendor-boot.sh writes the same unsigned AVB footer shape as the stock images"
+fi
+if python3 - "${DEVICE_DIR}/twrp_rodin.mk" <<'PY'
+import sys
+text = open(sys.argv[1]).read().lower()
+assert "not the vendor_boot avb identity" in text
+PY
+then
+    pass "twrp_rodin.mk documents that product identity is not the vendor_boot AVB identity"
+else
+    fail "twrp_rodin.mk does not distinguish product identity from the vendor_boot AVB identity"
+fi
+ofox_wf_missing=""
+for needle in \
+    'profiles:' \
+    '--profile "${{ inputs.profiles }}"' \
+    'check-manifest --skip-optional' \
+    '--strip-avb-fstab' \
+    '--no-strip-avb-fstab' \
+    'RODIN-ORANGEFOX-OUTPUTS.tsv'; do
+    grep -qF -- "${needle}" "${ofox_workflow}" || ofox_wf_missing="${ofox_wf_missing} ${needle}"
+done
+if [[ -z "${ofox_wf_missing}" ]]; then
+    pass "the OrangeFox workflow passes the profile selection and validates each output against its profile"
+else
+    fail "the OrangeFox workflow is missing:${ofox_wf_missing}"
+fi
 
 note "AVB footer room"
 # avbtool writes its hash footer into the tail of the partition, so the image it

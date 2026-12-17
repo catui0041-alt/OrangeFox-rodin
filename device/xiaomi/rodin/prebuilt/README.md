@@ -1,136 +1,217 @@
-# prebuilt/ — binaries taken from the stock firmware
+# prebuilt/ — firmware-profile inputs for rodin
 
-Stock image/PLATFORM/DTB inputs are extracted from a firmware dump. Recovery
-modules and the historical kernel below have separate, older provenance; do not
-assume every prebuilt was extracted together. Use **the exact firmware revision
-installed on the device**. Do not
-reuse a dump from another revision and expect video/touch/storage to behave;
-regenerate it after every firmware update.
+These inputs are tied to exact firmware revisions. Do not mix Global (`WOJMI*` /
+`XOJMI*`) and China (`WOJCN*` / `XOJCN*`) baselines, OS3 and OS4 platform
+ramdisks, bootconfigs, AVB fingerprints or rollback images. Use the exact stock
+firmware installed on the device; on another revision or region, re-extract and
+review the manifest pins instead of substituting files.
 
-## Which region *and revision* are these from? (measured, not assumed)
+Recovery modules and the historical `kernel` below have separate, older
+provenance; do not assume every prebuilt was extracted together. Compatible
+cross-revision module loading is not proven and the loader stays disabled unless
+explicitly authorized.
+
+## Firmware profiles (authoritative manifest: `vendor_boot_profiles.json`)
+
+Every OrangeFox profile is pinned to the SHA-256 of the stock `vendor_boot.img`
+it was extracted from, the SHA-256 of the uncompressed stock platform CPIO, the
+kernel module count and vermagic, and the stock AVB footer fingerprint. The
+packer validates all of them before building and copies the selected stock
+image's footer fingerprint into signed outputs. **The build product identity in
+`twrp_rodin.mk` (Global OS3.0.302.0.WOJMIXM) is not a vendor_boot AVB
+identity** and must never be used to guess a profile's footer.
+
+| Profile | Firmware | Stock `vendor_boot` SHA-256 | Platform CPIO SHA-256 | Modules / vermagic |
+|---|---|---|---|---|
+| `os3_global` | HyperOS 3 Global `OS3.0.302.0.WOJMIXM` | `d69219243c3a779b4d8520326bf5ca9548aced2b8b2005d6f45d873c9aa85f60` | `f10037083cb6fa3ee76c795a3dff33b6fcd64bb61cc293c4e8b9aad887f2403b` | 244 / `6.6.118-android15-8-g461cf67b3067-4k` |
+| `os3_cn` | HyperOS 3 China `OS3.0.305.0.WOJCNXM` | `2a1c2e0cd5b734a0b91b5cf6f5c931f2e0072d11f26e63894e790d41b1c8b984` | `bc247f6d0699bd59238b51264d24872278eaa4bdfe65ed924a273245984e3ed2` | 244 / `6.6.118-android15-8-gafee0dfc1c72-4k` |
+| `os4_global` | HyperOS 4 Global `OS4.0.2.0.XOJMIXM` | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | `4d4269ce018c1da12d082453c0fe52391d70ccb05326ad88cddf5eda9baf3a69` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
+| `os4_cn` | HyperOS 4 China `OS4.0.5.0.XOJCNXM` | `206e4f72208af36f37f8f456b5083537cbed7057d574fee22f33bb9fc2ab28a7` | `e5d7d281a71894aac05eb9a724371e717552064b3dd9a805f87577b1c3d59e2c` | 247 / `6.6.118-android15-8-g54a15cf3acba-4k` |
+| `aosp` (optional) | Imported AOSP ROM | pinned only by local import | pinned only by local import | discovered at import/prepare |
+
+Exact stock AVB footer fingerprints (raw footer bytes, checked against each
+stock image):
+
+* `os3_global` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys`
+* `os3_cn` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.305.0.WOJCNXM:user/release-keys`
+* `os4_global` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys` (the stock footer literally says `XOJMI`, not `XOJMIXM`)
+* `os4_cn` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.5.0.XOJCN:user/release-keys` (the stock footer literally says `XOJCN`, not `XOJCNXM`)
+
+All four stock images share header v4, a 64 MiB (67,108,864 bytes) partition
+size, page size 4096, header size 2128, zero-length stock bootconfig, cmdline
+`bootopt=64S3,32N2,64N2 erofs.reserved_pages=64`, and the identical 444,905-byte
+MediaTek-wrapped DTB
+(`prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped`, SHA-256
+`3417cb52607069aa942da6d7d323886cd753d2ea181783d0c05f1f12861d9cc6`). Their
+platform ramdisks, recovery fragments, AVB footers and fingerprints differ:
+OS4 platforms carry 247 modules, adding `dynamic_readahead.ko`,
+`mi_wq_dynamic_priority.ko` and `node_cache.ko`; OS4 `prop.default`, sepolicy,
+contexts and e2fs/erofs tools are not OS3 bytes. **No merged firmware image is
+built or claimed.**
+
+### Storage layout
+
+`os3_global` keeps its original raw/LZ4 prebuilts:
+
+* `vendor_boot_stock.img` — untouched 64 MiB Global OS3 baseline (rollback image).
+* `vendor_ramdisk00` — LZ4 stock platform, 29,241,054 bytes (244 modules).
+
+The other HyperOS profiles are stored compressed to avoid committing three more
+64 MiB images and are decompressed to disposable work directories during checks:
+
+| Profile directory | Files | Uncompressed | Compressed size |
+|---|---|---|---|
+| `profiles/os3_cn/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst` | 64 MiB + 72,104,192 B | 33,662,843 B + 17,377,120 B |
+| `profiles/os4_global/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst` | 64 MiB + 72,265,216 B | 33,715,891 B + 17,412,158 B |
+| `profiles/os4_cn/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst` | 64 MiB + 72,265,472 B | 33,715,860 B + 17,410,541 B |
+
+`platform.cpio.zst` is the uncompressed stock type-1 CPIO from that profile's
+vendor_boot, compressed with zstd so its SHA-256 can be checked directly against
+`platform_cpio_sha256` in the manifest. `vendor_boot_stock.img.zst` must
+decompress to exactly 67,108,864 bytes with `stock_image_sha256`. The manifest
+also pins module counts/vermagics, bootconfig expectations and DTB SHA-256.
+
+Validate all committed profile inputs without building:
+
+```bash
+python3 device/xiaomi/rodin/tools/vendor_boot_profiles.py check-manifest --skip-optional
+```
+
+### Building and outputs
+
+`tools/make-orangefox-vendor-boot.sh` defaults to `--profile os3_global` for
+backward compatibility and accepts `--profile <name>` or `--profile all`. Each
+output name carries its profile so files can never be mistaken for another
+region/OS:
+
+```
+vendor_boot-rodin-orangefox-<profile>-AVB-ENABLED.img
+vendor_boot-rodin-orangefox-<profile>-AVB-DISABLED.img
+```
+
+* `AVB-ENABLED` keeps that profile's stock platform CPIO, stock bootconfig, the
+  disposable patched stock DTB and an unsigned AVB hash footer carrying that
+  stock image's footer fingerprint.
+* `AVB-DISABLED` uses the same profile inputs with first-stage AVB mount flags
+  stripped from that profile's fstab path (`first_stage_ramdisk/fstab.mt6899` for
+  HyperOS, `first_stage_ramdisk/system/etc/fstab.mt6899` for AOSP) and no AVB
+  footer.
+* Only the recovery fragment is new; every platform file, module, stock DTB
+  (except the documented disposable `mediatek,usb-offload` removal) and
+  bootconfig byte is checked against the profile baseline before publishing.
+* `RODIN-ORANGEFOX-OUTPUTS.tsv`, `RODIN-ORANGEFOX-SHA256SUMS.txt` and
+  `RODIN-ORANGEFOX-BUILD.md` record the actual profile inputs, hashes,
+  fingerprints, module counts and the separately-labelled product identity.
+* Before flashing any profile, retain **that profile's exact stock
+  `vendor_boot.img`** as rollback. Never flash a Global image on a China basis,
+  or an OS3 image on an OS4 basis, or an AOSP image built from another platform.
+  Static checks and CI do not prove hardware boot, FBE, touch, display, USB,
+  Fastbootd or normal Android boot; no image here is flash-approved.
+
+### AOSP profile
+
+The AOSP profile is deliberately separate and optional. An AOSP ROM ships its
+own platform ramdisk and bootconfig; it must never reuse a HyperOS platform,
+stock image, AVB fingerprint or bootconfig. Import from a real AOSP ROM
+`vendor_boot.img` (64 MiB, header v4; rejected if it matches a pinned HyperOS
+stock image, platform CPIO or AVB fingerprint):
+
+```bash
+bash device/xiaomi/rodin/tools/import-aosp-vendor-boot.sh <aosp vendor_boot.img>
+bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh --profile aosp --both-avb --out-dir out/target/product/rodin
+```
+
+`prebuilt/aosp/` is not committed here because no matching AOSP ROM base is
+identified in this tree. The reference AOSP prebuilts (`prebuilt/aosp/vendor_ramdisk00`
+and `bootconfig`) and a referring builder exist, but no matching AOSP
+`vendor_boot.img`/ROM base or pinned DTB provenance has been supplied, so AOSP
+reproduction remains unresolved and unverified. `--profile all` skips the
+optional AOSP profile with a notice until its inputs are imported; requesting
+`--profile aosp` without them is an error.
+
+## Recorded `os3_global` baseline provenance (measured, not assumed)
 
 The recorded 2026-10-09 baseline was cross-checked against the committed copy.
-The tester's **current** installed revision/active slot still needs confirmation:
+The tester's current installed revision/active slot still needs confirmation:
 
-* `sha256(vendor_boot_stock.img)` = `d6921924...9aa85f60`; the AVB footer and
-  PLATFORM `prop.default` declare
+* `sha256(vendor_boot_stock.img)` = `d69219243c3a779b4d8520326bf5ca9548aced2b8b2005d6f45d873c9aa85f60`;
+  the AVB footer and platform `prop.default` declare
   `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys`.
   Earlier documentation incorrectly attributed the POCO fingerprint to this
   footer; the supplied sibling root vbmeta carries POCO fingerprints for dtbo
-  and odm separately.
-  Android 15, recorded security patch 2026-08-01 — **global (MIXM)**; there is no
-  `WOJCNXM` token anywhere in the image.
-* The platform ramdisk here is 29,241,054 bytes: 749 entries and **244 kernel
-  modules, every one of them built for kernel `6.6.118-android15-8-g461cf67b3067`**.
+  and odm separately. Android 15, recorded security patch 2026-08-01 — **global
+  (MIXM)**; there is no `WOJCNXM` token anywhere in the image.
+* The `os3_global` platform ramdisk is 29,241,054 bytes: 749 entries and 244
+  kernel modules, every one built for kernel
+  `6.6.118-android15-8-g461cf67b3067`. OS4 platforms have 752 entries and 247
+  modules for their own kernels.
+* The previous baseline was `f3e58747...e25177` (`OS3.0.8.0.WOJMIXM`, kernel
+  `6.6.89-android15-8-g03fb7c87b0b5`, platform 29,231,353 bytes). A build made
+  from it reportedly looped on OS3.0.302.0. That does not prove a live module
+  rejection or first-stage panic: logs were not available, and release-string
+  differences alone are inconclusive under MODVERSIONS. Matching
+  region/revision/profile is still required; external unified-region claims do
+  not permit substitutions.
+* The OrangeFox packer patches only a disposable copy of the stock wrapped DTB
+  to remove `mediatek,usb-offload` from the xHCI node (so recovery USB/ADB can
+  register without Android's USB-audio offload provider); stock files remain
+  untouched. This is an experimental preservation profile, **not** proof that
+  normal boot is unchanged: generic `/init` normally comes from `init_boot`, and
+  actual bootloader fragment selection is still unaudited.
 
-The baseline before this one was `f3e58747...e25177` (`OS3.0.8.0.WOJMIXM`,
-kernel `6.6.89-android15-8-g03fb7c87b0b5`, platform 29,231,353 bytes). A build
-made from it reportedly looped on OS3.0.302.0. That does not prove a live module
-rejection or first-stage panic: logs were not available, and release-string
-differences alone are inconclusive under MODVERSIONS. Matching region/revision
-is still required; external unified-region claims do not permit substitutions.
+Sibling-file notes for the historical baseline:
 
-Consequence: this build keeps the platform ramdisk, stock DTB and cmdline the
-device was recorded using. The OrangeFox packer patches only a disposable copy
-of the wrapped DTB to remove `mediatek,usb-offload` from the xHCI node (so
-recovery USB/ADB can register without Android's USB-audio offload provider);
-these stock files remain untouched. This is an experimental preservation profile, **not** proof
-that normal boot is unchanged: generic `/init` normally comes from `init_boot`,
-and actual bootloader fragment selection is still unaudited. On another revision, extract
-again first: `tools/extract-prebuilts.sh`, or pull the type-1 fragment out of
-that revision's `vendor_boot.img` with
-`tools/vendor_boot_tool.py extract-ramdisk --type 1 --out prebuilt/vendor_ramdisk00`.
-`tools/verify-tree.sh` now compares the vermagic of the modules in
-`prebuilt/modules/` with the modules inside the platform ramdisk and warns when
-they belong to different kernels.
+* `kernel` (17,184,688 B) — kernel from `boot.img` of the previous revision
+  (lz4 legacy, kernel 6.6.89). Nothing in the build packs it; treat it as
+  historical and refresh from a dump if needed.
+* `dtb/mt6899-rodin.dtb` (444,841 B) — bare device tree (FDT);
+  `BOARD_PREBUILT_DTBIMAGE_DIR` points here.
+* `dtb/mt6899-rodin.dtb.mtk-wrapped` (444,905 B) — same stock DTB with
+  MediaTek's wrapper/padding, input to `tools/patch-vendor-boot-dtb.py`.
+* `vendor_boot_stock.img` (67,108,864 B) — untouched `os3_global` stock
+  `vendor_boot`; **this is the rollback image**, never delete or substitute it.
+* `modules/*.ko` — seven unmodified historical recovery inputs with a 6.6.89
+  release string. Compatibility/initialization is unverified; loading is
+  disabled. Do not enable based on vermagic alone: `vendor_ramdisk00` (OS3)
+  carries `6.6.118-android15-8-g461cf67b3067-4k`. Offline comparison found
+  matching `module_layout=4e276f37` for all seven and no shared-subset
+  disagreement, but this is not a live exported-CRC, dependency, signature or
+  initialization test. The unmodified SCP/touch path still has unresolved
+  firmware/reserved-memory prerequisites.
+* `init_boot.img` is not committed. The supplied sibling from the HyperOS4
+  folder (despite the path name) shows Android 16/API 36 generic properties and
+  verification-disabled vbmeta headers; matching stock identity and LK order
+  remain blocked, and no replacement is approved.
 
-| File | Size (global MIXM package dump) | What it is |
-|---|---|---|
-| `kernel` | 17,184,688 | Kernel from `boot.img` of the *previous* revision (lz4 legacy, kernel 6.6.89). Nothing in the build packs it — treat it as historical, and refresh it from a dump if you need it for tooling. |
-| `vendor_ramdisk00` | 29,241,054 | Stock **PLATFORM** support, recovery second-stage userspace and 244 MediaTek modules with a 6.6.118 release string. The current AVB-enabled preservation profile only recompresses the cpio; AVB-disabled variants rewrite fstabs. Full preservation is experimental, not a proven requirement. |
-| `dtb/mt6899-rodin.dtb` | 444,841 | Bare device tree (FDT) for this board. `BOARD_PREBUILT_DTBIMAGE_DIR` points here. |
-| `dtb/mt6899-rodin.dtb.mtk-wrapped` | 444,905 | Same stock DTB with MediaTek's wrapper (plus trailing padding), used as the input to `tools/patch-vendor-boot-dtb.py`; the stock file itself is never modified. |
-| `vendor_boot_stock.img` | 67,108,864 | Untouched stock `vendor_boot`. **This is the rollback image** — never delete it. |
-| `modules/*.ko` | — | Seven unmodified recovery inputs with a `6.6.89` release string. Compatibility/initialization is unverified; recovery loading is disabled. See below. |
-| `init_boot.img` | not committed | Supplied externally and inspected read-only; Android 16 generic payload conflicts with Android 15 AVB properties. Matching installed/stock identity and LK order remain blocked; no replacement is approved. |
-
-The supplied `/storage/emulated/0/HyperOS4_Rodin/images/vendor_boot.img` exactly
-matches this committed image. This does **not** make its sibling init_boot an
-untouched matching stock input: generic build.prop and ELF note identify
-Android 16/API 36, and sibling vbmeta headers have verification disabled with
-stale signatures. See `.planning/reviews/rodin-init-boot-REVIEW.md` from the
-repository root. No supplied file was copied into this directory.
-
-## Which PROFILE are these from? (HOS vs AOSP)
-
-`prebuilt/vendor_ramdisk00` and `prebuilt/vendor_boot_stock.img` are the **HOS**
-(HyperOS/OEM) platform. The AOSP release pair never reuses them: an AOSP ROM
-ships its own platform ramdisk and bootconfig, imported into `prebuilt/aosp/`
-with `tools/import-aosp-vendor-boot.sh <rom vendor_boot.img>`. That directory is
-deliberately not committed — it only exists once a real ROM image has been
-imported, and `make-vendor-boot.sh` skips the AOSP pair (loudly) when it is
-missing instead of building it from the wrong bytes.
-
-## Regenerating
+## Regenerating from an exact firmware dump
 
 ```bash
-bash tools/extract-prebuilts.sh /path/to/firmware/images
+bash device/xiaomi/rodin/tools/extract-prebuilts.sh /path/to/firmware/images
 ```
 
-The script only slices bytes, so it runs on the phone itself. It also verifies
-what it produces: lz4/cpio magic on the ramdisks, `d0 0d fe ed` on the DTB, and
-that `vendor_boot.img` is exactly 67,108,864 bytes.
-
-Verify a checked-out copy without a dump:
+The script slices bytes (lz4/cpio magic checks, `d0 0d fe ed` DTB magic, and
+`vendor_boot.img` exactly 67,108,864 bytes). For another profile, re-extract
+both its stock `vendor_boot.img` and platform CPIO, record the measured hashes
+and AVB fingerprint in `prebuilt/vendor_boot_profiles.json`, and update the
+profile files atomically; do not edit a profile to borrow another region's or
+OS generation's bytes. Verify any checked-out copy with:
 
 ```bash
-python3 tools/vendor_boot_tool.py info prebuilt/vendor_boot_stock.img
+python3 device/xiaomi/rodin/tools/vendor_boot_tool.py info prebuilt/vendor_boot_stock.img
+python3 device/xiaomi/rodin/tools/vendor_ramdisk.py info prebuilt/vendor_ramdisk00
 ```
 
-## Adding recovery-only modules (touch, haptics)
+## Recovery-only modules and Git size
 
-The matching stock PLATFORM contains **244 modules**. Some recovery-relevant
-names can also exist in PLATFORM or extracted `vendor_dlkm`; inspect the actual
-member lists rather than claiming that vendor_boot contains no modules.
+Matching stock platforms contain 244 (OS3) or 247 (OS4) modules; some
+recovery-relevant names can also exist in platform or extracted `vendor_dlkm`.
+`device.mk` packages `prebuilt/modules/*.ko` plus a **disabled** diagnostic init
+service; the packer permits at most seven recovery modules and never enables the
+loader. Compressed size guards are protective, not measured hardware limits.
 
-**Do not enable the loader based on vermagic alone.** The modules here say:
-
-```
-vermagic=6.6.89-android15-8-g03fb7c87b0b5-4k
-```
-
-while `prebuilt/vendor_ramdisk00` (OS3.0.302.0) carries
-`vermagic=6.6.118-android15-8-g461cf67b3067-4k`. Offline comparison found matching
-`module_layout=4e276f37` for all seven inputs and 650 matching shared per-module
-import CRCs out of 766 versioned imports, with no shared-subset disagreement.
-This is **not** a live exported-CRC, dependency, signature or initialization test.
-The unmodified SCP/touch path still has unresolved firmware/reserved-memory
-prerequisites. No forced loading or external recovery patches are authorized.
-
-```bash
-# what is in the platform ramdisk (pure python, works on the phone)
-python3 tools/vendor_ramdisk.py info prebuilt/vendor_ramdisk00
-
-# Extract matching names only after verifying firmware inputs (changes files)
-bash tools/collect-blobs.sh --modules
-
-# From your own independently verified matching dump, never a community payload:
-bash tools/collect-blobs.sh --from-dump <super-extract-dir>   # from your own ROM
-```
-
-`device.mk` packages every `prebuilt/modules/*.ko`; the packer permits at most
-seven. Compressed size guards are protective, not measured hardware limits.
-
-`device.mk` packages anything matching `prebuilt/modules/*.ko` plus the loader
-script and a **disabled** diagnostic init service. The helper fails closed even
-when invoked manually; it performs no `insmod`. Stock first-stage loading is
-untouched. Successful extraction never certifies recovery module loading.
-
-## Git and size
-
-`vendor_boot_stock.img` is 64 MiB and `vendor_ramdisk00` is ~28 MiB, so the repo
-carries ~95 MiB of binaries. Keep them in the repo if your host allows it
-(GitHub warns above 50 MiB per file, hard limit 100 MiB) — that is what makes
-the CI build reproducible without downloading firmware. If you prefer not to
-commit them, add them to `.gitignore` and have the workflow fetch a dump and run
-`extract-prebuilts.sh` before building.
+The baseline raw binaries are about 95 MiB (`vendor_boot_stock.img` 64 MiB plus
+`vendor_ramdisk00` ~28 MiB); the three compressed OS4/OS3-CN profile pairs add
+about 153 MiB. All individual files are below GitHub's 100 MiB hard limit. The
+repository intentionally commits these profile inputs so cloud builds are
+reproducible without downloading firmware; `prebuilt/aosp/` stays local until a
+matching AOSP ROM is imported.

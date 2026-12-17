@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Strip first-stage AVB mount flags from a platform ramdisk CPIO archive.
 
-Used exclusively when assembling the AVB-DISABLED OrangeFox vendor_boot profile.
-The committed stock platform ramdisk stays immutable; this helper rewrites only
-first_stage_ramdisk/fstab.mt6899 in a disposable CPIO copy so all 244 kernel
-modules, mi_ext, overlay mounts, and file permissions remain byte-for-byte
-intact.
+Used exclusively when assembling the AVB-DISABLED vendor_boot variants.
+The committed stock platform ramdisk stays immutable; this helper rewrites
+only first-stage fstab file(s) in a disposable CPIO copy so all kernel modules
+(244 on OS3, 247 on OS4), mi_ext, overlay mounts, and file permissions remain
+byte-for-byte intact.
+
+HyperOS stores the first-stage table at `first_stage_ramdisk/fstab.mt6899`;
+AOSP stores it at `first_stage_ramdisk/system/etc/fstab.mt6899`. With no
+--target the helper discovers every `first_stage_ramdisk/.../fstab.*` regular
+file in the archive.
 """
 
 from __future__ import annotations
@@ -16,6 +21,8 @@ import sys
 
 CPIO_MAGICS = (b"070701", b"070702")
 FSTAB_TARGET = "first_stage_ramdisk/fstab.mt6899"
+AOSP_FSTAB_TARGET = "first_stage_ramdisk/system/etc/fstab.mt6899"
+FSTAB_RE = re.compile(r"^first_stage_ramdisk/(?:.+/)?fstab\.[^/]+$")
 
 
 def align4(n: int) -> int:
@@ -59,12 +66,17 @@ def strip_avb_flags_from_fstab(text: str) -> tuple[str, int]:
     return "".join(out_lines), removed
 
 
-def rewrite_cpio_strip_avb(cpio_data: bytes, target: str = FSTAB_TARGET) -> tuple[bytes, int]:
-    """Return a rewritten newc/crc CPIO archive with AVB flags removed from target."""
+def rewrite_cpio_strip_avb(
+    cpio_data: bytes, target: str | None = None
+) -> tuple[bytes, int]:
+    """Return a rewritten newc/crc CPIO archive with AVB flags removed.
+
+    When target is None, every first_stage_ramdisk fstab file is rewritten.
+    """
     out = bytearray()
     pos = 0
     total = len(cpio_data)
-    found = False
+    matched: list[str] = []
     removed_total = 0
 
     while pos + 110 <= total:
@@ -72,6 +84,7 @@ def rewrite_cpio_strip_avb(cpio_data: bytes, target: str = FSTAB_TARGET) -> tupl
         if magic not in CPIO_MAGICS:
             raise ValueError(f"invalid CPIO magic at offset {pos}: {magic!r}")
         header = cpio_data[pos : pos + 110]
+        mode = int(header[14:22], 16)
         filesize = int(header[54:62], 16)
         namesize = int(header[94:102], 16)
         name_start = pos + 110
@@ -93,8 +106,13 @@ def rewrite_cpio_strip_avb(cpio_data: bytes, target: str = FSTAB_TARGET) -> tupl
             break
 
         norm = name.removeprefix("./")
-        if norm == target:
-            found = True
+        is_regular = (mode & 0o170000) == 0o100000
+        if target is None:
+            is_target = is_regular and bool(FSTAB_RE.match(norm))
+        else:
+            is_target = norm == target
+        if is_target:
+            matched.append(norm)
             new_text, removed = strip_avb_flags_from_fstab(payload.decode("utf-8"))
             removed_total += removed
             new_payload = new_text.encode("utf-8")
@@ -116,8 +134,11 @@ def rewrite_cpio_strip_avb(cpio_data: bytes, target: str = FSTAB_TARGET) -> tupl
 
         pos = next_pos
 
-    if not found:
-        raise ValueError(f"CPIO archive does not contain {target!r}")
+    if not matched:
+        wanted = target or "any first_stage_ramdisk fstab.* file"
+        raise ValueError(f"CPIO archive does not contain {wanted!r}")
+    if removed_total <= 0:
+        raise ValueError(f"no avb/avb_keys flags found in {', '.join(matched)}")
     return bytes(out), removed_total
 
 
@@ -125,16 +146,16 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("input_cpio", help="Path to uncompressed platform CPIO")
     ap.add_argument("output_cpio", help="Path to write AVB-stripped platform CPIO")
-    ap.add_argument("--target", default=FSTAB_TARGET, help="Fstab member path inside CPIO")
+    ap.add_argument("--target", default=None,
+                    help="Explicit fstab path inside CPIO (default: auto-discover "
+                         "first_stage_ramdisk fstab files)")
     args = ap.parse_args(argv)
 
     data = open(args.input_cpio, "rb").read()
     rewritten, removed = rewrite_cpio_strip_avb(data, target=args.target)
-    if removed <= 0:
-        raise SystemExit(f"error: no avb/avb_keys flags found in {args.target}")
     with open(args.output_cpio, "wb") as fh:
         fh.write(rewritten)
-    print(f"stripped {removed} first-stage AVB flag(s) from {args.target}")
+    print(f"stripped {removed} first-stage AVB flag(s)")
     return 0
 
 

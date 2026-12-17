@@ -451,6 +451,68 @@ class SafetyTests(unittest.TestCase):
         self.assertNotIn("avb_keys=", stripped)
         self.assertIn("fileencryption=aes-256-xts", stripped)
 
+    def test_aosp_first_stage_fstab_is_discovered_and_stripped(self):
+        import strip_fstab_avb as sfa
+
+        def entry(name: str, data: bytes) -> bytes:
+            name_b = name.encode() + b"\0"
+            fields = (0, stat.S_IFREG | 0o644, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name_b), 0)
+            header = b"070701" + b"".join(f"{v:08x}".encode() for v in fields)
+            out = header + name_b
+            out += b"\0" * ((4 - len(out) % 4) % 4)
+            out += data
+            out += b"\0" * ((4 - len(data) % 4) % 4)
+            return out
+
+        fstab = (
+            b"system /system erofs ro wait,slotselect,avb=vbmeta_system,logical\n"
+            b"mi_ext /mnt/vendor/mi_ext erofs ro wait,slotselect,avb=vbmeta_vendor,logical\n"
+        )
+        archive = (
+            entry("first_stage_ramdisk/system/etc/fstab.mt6899", fstab)
+            + entry("lib/modules/a.ko", b"module")
+            + entry("TRAILER!!!", b"")
+        )
+        rewritten, removed = sfa.rewrite_cpio_strip_avb(archive)
+        self.assertEqual(removed, 2)
+        self.assertIn(b"mi_ext /mnt/vendor/mi_ext", rewritten)
+        self.assertNotIn(b"avb=", rewritten)
+        self.assertIn(b"lib/modules/a.ko", rewritten)
+
+    def test_sanitize_platform_cpio_supports_os4_module_count(self):
+        import sanitize_platform_cpio as spc
+        import vendor_boot_profiles as vbp
+        import vendor_ramdisk as vr
+
+        zst = TOOLS.parent / "prebuilt/profiles/os4_cn/platform.cpio.zst"
+        raw = subprocess.run(
+            ["zstd", "-d", "-c", str(zst)],
+            check=True, capture_output=True,
+        ).stdout
+        sanitized, _stats = spc.sanitize_platform_cpio(raw, expected_modules=247)
+        modules = [
+            name for name, mode, _off, _size in vr.cpio_entries(sanitized)
+            if (mode & 0o170000) == 0o100000
+            and name.removeprefix("./").startswith("lib/modules/")
+            and name.endswith(".ko")
+        ]
+        self.assertEqual(len(modules), 247)
+        with self.assertRaisesRegex(ValueError, "expected 244 modules"):
+            spc.sanitize_platform_cpio(raw, expected_modules=244)
+
+        import json
+        manifest = json.loads(
+            (TOOLS.parent / "prebuilt/vendor_boot_profiles.json").read_text()
+        )
+        manifest["profiles"]["os4_cn"]["platform_cpio_sha256"] = (
+            manifest["profiles"]["os3_global"]["platform_cpio_sha256"]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "manifest.json"
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(vbp.ProfileError, "must not mix"):
+                vbp.load_manifest(path)
+
     def test_prepare_recovery_modules_guards_scp_and_touch_by_elf_symbol(self):
         import shutil
         import prepare_recovery_modules as prm

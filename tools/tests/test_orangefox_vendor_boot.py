@@ -21,6 +21,7 @@ SCRIPT = DEVICE / "tools" / "make-orangefox-vendor-boot.sh"
 TOOL = DEVICE / "tools" / "vendor_boot_tool.py"
 
 sys.path.insert(0, str(DEVICE / "tools"))
+import vendor_boot_profiles as vbp  # noqa: E402
 import vendor_boot_tool as vbt  # noqa: E402
 
 
@@ -93,6 +94,13 @@ def make_recovery_root(root: Path) -> None:
     (root / "system/bin/recovery").chmod(0o755)
 
 
+def stock_sha() -> str:
+    import hashlib
+    return hashlib.sha256(
+        (DEVICE / "prebuilt/vendor_boot_stock.img").read_bytes()
+    ).hexdigest()
+
+
 class OrangeFoxPackerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="rodin-ofox-"))
@@ -137,7 +145,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
     def test_no_avb_repack_preserves_stock_platform_and_patches_dtb(self) -> None:
         result = self.run_script("--no-avb")
         self.assertEqual(result.returncode, 0, result.stderr)
-        image = self.images / "vendor_boot-rodin-orangefox-AVB-DISABLED.img"
+        image = self.images / "vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img"
         self.assertTrue(image.is_file())
 
         stock = vbt.VendorBoot(str(DEVICE / "prebuilt/vendor_boot_stock.img"))
@@ -170,6 +178,16 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")
         # The recovery fragment is LZ4 legacy, like the stock one.
         self.assertEqual(out.ramdisks[1]["data"][:4], b"\x02\x21\x4c\x18")
+        # The profile verifier accepts only the matching baseline and the
+        # actual fstab state (this run did not strip the platform fstab).
+        verified = vbp.verify_image(
+            "os3_global", str(image), "DISABLED", strip_avb=False
+        )
+        self.assertEqual(verified["stock_sha256"], stock_sha())
+        with self.assertRaises(vbp.ProfileError):
+            vbp.verify_image("os3_global", str(image), "DISABLED", strip_avb=True)
+        with self.assertRaises(vbp.ProfileError):
+            vbp.verify_image("os4_cn", str(image), "DISABLED", strip_avb=False)
 
     def test_dtb_patch_cli_writes_disposable_copy_without_touching_stock(self) -> None:
         source = DEVICE / "prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped"
@@ -195,7 +213,55 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("carries", result.stderr)
         self.assertIn("first_stage_ramdisk/fstab.mt6899", result.stderr)
-        self.assertFalse((self.images / "vendor_boot-rodin-orangefox-AVB-DISABLED.img").exists())
+        self.assertFalse((self.images / "vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img").exists())
+
+    def test_refuses_aosp_named_first_stage_fstab(self) -> None:
+        write(self.root / "first_stage_ramdisk/system/etc/fstab.mt6899", "system /system erofs ro\n")
+        result = self.run_script("--no-avb")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("carries", result.stderr)
+        self.assertIn("first_stage_ramdisk/system/etc/fstab.mt6899", result.stderr)
+
+    def test_profile_outputs_are_isolated_and_record_own_baseline(self) -> None:
+        result = self.run_script(
+            "--profile", "os4_cn", "--no-avb", "--strip-avb-fstab"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        image = self.images / "vendor_boot-rodin-orangefox-os4_cn-AVB-DISABLED.img"
+        self.assertTrue(image.is_file())
+        self.assertFalse((self.images / "vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img").exists())
+        out = vbt.VendorBoot(str(image))
+        self.assertEqual(out.size, 67108864)
+        self.assertEqual([e["type"] for e in out.ramdisks], [1, 2])
+        tsv = (self.images / "RODIN-ORANGEFOX-OUTPUTS.tsv").read_text()
+        row = dict(zip(tsv.splitlines()[0].split("\t"), tsv.splitlines()[1].split("\t")))
+        self.assertEqual(row["profile"], "os4_cn")
+        self.assertEqual(row["stock_image_sha256"],
+                         "206e4f72208af36f37f8f456b5083537cbed7057d574fee22f33bb9fc2ab28a7")
+        self.assertEqual(row["module_count"], "247")
+        self.assertEqual(row["stripped_avb_fstab"], "1")
+        self.assertIn("OS4.0.5.0.XOJCN:user/release-keys", row["stock_avb_fingerprint"])
+
+    def test_metadata_tsv_lists_profile_fingerprint_without_mixing(self) -> None:
+        result = self.run_script("--no-avb")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tsv = (self.images / "RODIN-ORANGEFOX-OUTPUTS.tsv").read_text()
+        lines = tsv.strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        row = dict(zip(lines[0].split("\t"), lines[1].split("\t")))
+        self.assertEqual(row["profile"], "os3_global")
+        self.assertEqual(
+            row["stock_avb_fingerprint"],
+            "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/"
+            "AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys",
+        )
+        self.assertEqual(row["module_count"], "244")
+        self.assertEqual(row["stripped_avb_fstab"], "0")
+        md = (self.images / "RODIN-ORANGEFOX-BUILD.md").read_text()
+        self.assertIn("Recovery product identity (not AVB identity)", md)
+        self.assertIn("os3_global", md)
+        sums = (self.images / "RODIN-ORANGEFOX-SHA256SUMS.txt").read_text()
+        self.assertIn("vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img", sums)
 
     def test_refuses_a_recovery_root_without_essentials(self) -> None:
         (self.root / "system/bin/adbd").unlink()
@@ -203,7 +269,19 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing", result.stderr)
         self.assertIn("system/bin/adbd", result.stderr)
-        self.assertFalse((self.images / "vendor_boot-rodin-orangefox-AVB-DISABLED.img").exists())
+        self.assertFalse((self.images / "vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img").exists())
+
+    def test_import_aosp_rejects_hyperos_stock_image(self) -> None:
+        aosp_dir = DEVICE / "prebuilt/aosp"
+        existed = aosp_dir.exists()
+        result = subprocess.run(
+            ["bash", str(DEVICE / "tools/import-aosp-vendor-boot.sh"),
+             str(DEVICE / "prebuilt/vendor_boot_stock.img")],
+            cwd=REPO, text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("os3_global HyperOS stock image", result.stderr)
+        self.assertEqual(aosp_dir.exists(), existed)
 
 
 if __name__ == "__main__":

@@ -34,7 +34,11 @@ PRODUCT_SHIPPING_API_LEVEL := 35
 PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
 
 # The product must describe the Global OS3.0.302.0.WOJMIXM firmware the
-# prebuilts were extracted from. Never substitute CN 303 or Global 301.
+# baseline prebuilts were extracted from. Never substitute another revision for
+# this build product identity. This identity is used only by recovery build
+# properties. It is NOT the vendor_boot AVB identity: make-orangefox-vendor-boot.sh
+# copies each output's AVB footer fingerprint from that profile's selected stock
+# image in prebuilt/vendor_boot_profiles.json.
 BUILD_FINGERPRINT := POCO/rodin_global/rodin:15/AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys
 PRIVATE_BUILD_DESC := rodin_global-user 15 AP3A.240905.015.A2 OS3.0.302.0.WOJMIXM release-keys
 
