@@ -60,6 +60,9 @@ required=(
     "device/xiaomi/rodin/prebuilt/profiles/os4_cn/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/profiles/os4_cn/vendor_boot_stock.img.zst"
     "device/xiaomi/rodin/prebuilt/README.md"
+    "device/xiaomi/rodin/prebuilt/haptics/firmware/aw8697_haptic.bin"
+    "device/xiaomi/rodin/prebuilt/haptics/README.md"
+    "device/xiaomi/rodin/tools/patch-orangefox-recovery.py"
     "tools/setup-swap.sh"
     ".github/workflows/orangefox-build.yml"
     ".github/actionlint.yaml"
@@ -345,6 +348,7 @@ for needle in \
     "lunch twrp_rodin-bp2a-eng" \
     "vendorbootimage" \
     "make-orangefox-vendor-boot.sh" \
+    "patch-orangefox-recovery.py" \
     "cat-file -e" \
     "fetch --depth=1" \
     "verify_image" \
@@ -676,6 +680,40 @@ if [[ -z "${ofox_wf_missing}" ]]; then
     pass "the OrangeFox workflow passes the profile selection and validates each output against its profile"
 else
     fail "the OrangeFox workflow is missing:${ofox_wf_missing}"
+fi
+
+note "old-release log fixes"
+if grep -qF 'TW_DEFAULT_LANGUAGE := ar_SA' "${DEVICE_DIR}/BoardConfig.mk" &&
+   ! grep -qE '^[[:space:]]*TW_DEFAULT_LANGUAGE[[:space:]]*:=[[:space:]]*ar[[:space:]]*$' "${DEVICE_DIR}/BoardConfig.mk"; then
+    pass "TW_DEFAULT_LANGUAGE uses the shipped ar_SA filename, not bare ar"
+else
+    fail "BoardConfig.mk TW_DEFAULT_LANGUAGE is not ar_SA"
+fi
+if grep -qF 'prebuilt/haptics/firmware/aw8697_haptic.bin:recovery/root/vendor/firmware/aw8697_haptic.bin' "${DEVICE_DIR}/device.mk" &&
+   [[ -f "${DEVICE_DIR}/prebuilt/haptics/firmware/aw8697_haptic.bin" ]] &&
+   python3 - "${DEVICE_DIR}/prebuilt/haptics/firmware/aw8697_haptic.bin" <<'CHECKHASH'
+import hashlib, sys
+assert hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest() == "7d331b2295fb098f521453382dab3011d442ae08f0aca1d1a680334ea92914b7"
+CHECKHASH
+then
+    pass "SIH6887 firmware is tracked, hash-pinned and copied into the recovery ramdisk"
+else
+    fail "aw8697_haptic.bin is missing, has the wrong hash, or is not copied into recovery/root/vendor/firmware"
+fi
+if grep -qF 'SIH_ACTIVATE_FILE' "${DEVICE_DIR}/recovery/root/system/bin/load-touch-modules.sh" &&
+   grep -qF 'vendor.rodin.haptics.ready 0' "${DEVICE_DIR}/recovery/root/system/bin/load-touch-modules.sh" &&
+   ! grep -q '/usb_otg' "${DEVICE_DIR}/recovery/root/system/etc/twrp.flags"; then
+    pass "haptics loader waits for the SIH activate sysfs node and disabled USB storage no longer probes /usb_otg"
+else
+    fail "haptics loader or twrp.flags still has the old-release defect"
+fi
+if grep -qF 'sih_haptic_688X/0-006b/activate' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'filename == "ar"' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'DATA_LOGS_DIR' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'patch-orangefox-recovery.py' "${ofox_workflow}"; then
+    pass "the workflow applies the recovery-tree patcher for SIH haptics, legacy ar settings and full-/cache log fallback"
+else
+    fail "the recovery source patcher or its workflow step is missing"
 fi
 
 note "AVB footer room"

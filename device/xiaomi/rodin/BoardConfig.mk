@@ -175,7 +175,7 @@ TW_DEFAULT_BRIGHTNESS := 1000
 TW_FRAMERATE := 120
 # Give the battery sysfs node a few seconds to appear before the UI reads it.
 TW_BATTERY_SYSFS_WAIT_SECONDS := 6
-TW_DEFAULT_LANGUAGE := ar
+TW_DEFAULT_LANGUAGE := ar_SA
 
 # Battery, storage and USB behaviour proven on this board.
 TW_USE_LEGACY_BATTERY_SERVICES := true

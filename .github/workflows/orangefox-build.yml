@@ -399,6 +399,12 @@ jobs:
           test -f "$FOX_TOP/device/xiaomi/rodin/fox_rodin.mk"
           df -h "$FOX_TOP" | tail -1
 
+      - name: Apply rodin recovery source fixes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$FOX_TOP/device/xiaomi/rodin/tools/patch-orangefox-recovery.py" "$FOX_TOP"
+
       - name: Prepare the compiler cache directory
         shell: bash
         run: |

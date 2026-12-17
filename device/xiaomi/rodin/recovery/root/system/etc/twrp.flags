@@ -26,9 +26,6 @@
 /mnt/vendor/nvdata    ext4 /dev/block/by-name/nvdata        flags=display="NVDATA";backup=1
 /mnt/vendor/nvcfg     ext4 /dev/block/by-name/nvcfg         flags=display="NVCFG";backup=1
 
-# Removable USB-OTG storage.
-/usb_otg            auto   /dev/block/sda1 /dev/block/sda   flags=display="USB-OTG";storage;wipeingui;removable
-
 # Flashable dynamic logical partition images.
 /system_image       emmc   /dev/block/mapper/system         flags=display="System Image";slotselect;backup=1;flashimg=1
 /vendor_image       emmc   /dev/block/mapper/vendor         flags=display="Vendor Image";slotselect;backup=1;flashimg=1

@@ -115,11 +115,11 @@ PRODUCT_COPY_FILES += \
     $(DEVICE_PATH)/recovery/root/init.recovery.rodin-modules.rc:recovery/root/init.recovery.rodin-modules.rc
 endif
 
-# Haptics firmware/module for the vibration motor (optional, cosmetic).
-ifneq ($(wildcard $(DEVICE_PATH)/prebuilt/haptics/si_haptic.ko),)
+# SIH6887 haptic firmware (the module itself is in prebuilt/modules and is
+# packaged by RODIN_MODULES above). Without this firmware the driver probe
+# fails with error -2 and TWRP cannot vibrate.
 PRODUCT_COPY_FILES += \
-    $(DEVICE_PATH)/prebuilt/haptics/si_haptic.ko:recovery/root/lib/modules/si_haptic.ko
-endif
+    $(DEVICE_PATH)/prebuilt/haptics/firmware/aw8697_haptic.bin:recovery/root/vendor/firmware/aw8697_haptic.bin
 
 # ----------------------------------------------------- vendor blobs (TEE/FBE)
 # The blob list lives in proprietary/vendor-blobs.mk and is only included when

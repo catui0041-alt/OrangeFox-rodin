@@ -49,6 +49,9 @@ USB_FFS_ADB_DIR="${RODIN_USB_FFS_ADB_DIR:-/dev/usb-ffs/adb}"
 USB_ROLE_FILE="${RODIN_USB_ROLE_FILE:-/sys/class/usb_role/11201000.usb0-role-switch/role}"
 USB_WAIT_ATTEMPTS="${RODIN_USB_WAIT_ATTEMPTS:-25}"
 USB_WAIT_STEP="${RODIN_USB_WAIT_STEP:-0.2}"
+SIH_ACTIVATE_FILE="${RODIN_HAPTIC_ACTIVATE:-/sys/bus/i2c/drivers/sih_haptic_688X/0-006b/activate}"
+HAPTIC_WAIT_ATTEMPTS="${RODIN_HAPTIC_WAIT_ATTEMPTS:-20}"
+HAPTIC_WAIT_STEP="${RODIN_HAPTIC_WAIT_STEP:-0.1}"
 KVER="${RODIN_KVER:-$(uname -r)}"
 MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} /vendor_dlkm/lib/modules /lib/modules}"
 
@@ -200,8 +203,25 @@ case "${MODE}" in
     haptics)
         log "loading haptics module after touch ready"
         if load_module si_haptic; then
-            set_prop_safe vendor.rodin.haptics.ready 1
+            attempt=0
+            bound=0
+            while [ "${attempt}" -lt "${HAPTIC_WAIT_ATTEMPTS}" ]; do
+                if [ -e "${SIH_ACTIVATE_FILE}" ]; then
+                    bound=1
+                    break
+                fi
+                sleep "${HAPTIC_WAIT_STEP}"
+                attempt=$((attempt + 1))
+            done
+            if [ "${bound}" = "1" ]; then
+                log "haptics bound at ${SIH_ACTIVATE_FILE} (attempt=$((attempt + 1)))"
+                set_prop_safe vendor.rodin.haptics.ready 1
+            else
+                log "haptics driver loaded but ${SIH_ACTIVATE_FILE} is missing"
+                set_prop_safe vendor.rodin.haptics.ready 0
+            fi
         else
+            log "haptics module failed to load"
             set_prop_safe vendor.rodin.haptics.ready 0
         fi
         exit 0

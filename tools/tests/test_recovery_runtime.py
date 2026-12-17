@@ -246,6 +246,8 @@ class SafetyTests(unittest.TestCase):
             )
             fake_setprop.chmod(0o755)
             log = work_path / "diag.log"
+            haptic_node = work_path / "activate"
+            haptic_node.write_text("0\n")
             env = {
                 **os.environ,
                 "RODIN_MODULE_LOG": str(log),
@@ -254,6 +256,9 @@ class SafetyTests(unittest.TestCase):
                 "RODIN_INSMOD": str(fake_insmod),
                 "RODIN_SETPROP": str(fake_setprop),
                 "RODIN_KVER": "6.6.142-custom",
+                "RODIN_HAPTIC_ACTIVATE": str(haptic_node),
+                "RODIN_HAPTIC_WAIT_ATTEMPTS": "2",
+                "RODIN_HAPTIC_WAIT_STEP": "0.01",
             }
             res_load = subprocess.run(["sh", str(loader), "load"], capture_output=True, text=True, env=env)
             self.assertEqual(res_load.returncode, 0, res_load.stderr)
@@ -276,6 +281,13 @@ class SafetyTests(unittest.TestCase):
             all_calls = [Path(line).name for line in recorded.read_text().splitlines()]
             self.assertEqual(all_calls[-1], "si_haptic.ko")
             self.assertIn("vendor.rodin.haptics.ready=1", props.read_text())
+
+            # Without the SIH6887 activate node the loader must not claim ready.
+            haptic_node.unlink()
+            res_haptics_missing = subprocess.run(["sh", str(loader), "haptics"], capture_output=True, text=True, env=env)
+            self.assertEqual(res_haptics_missing.returncode, 0, res_haptics_missing.stderr)
+            self.assertIn("vendor.rodin.haptics.ready=0", props.read_text())
+            self.assertIn("missing", log.read_text())
 
     def test_mitee_rc_mounts_persist_ro_and_stages_services_after_tee_supplicant(self):
         mitee = (TOOLS.parent / "recovery/root/init.recovery.mitee.rc").read_text()
