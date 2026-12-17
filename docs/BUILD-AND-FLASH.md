@@ -73,36 +73,37 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 > بعد نجاح البناء كاملاً. السكربتات التنفيذية محفوظة بـ mode 100755 في
 > الفهرسه (`bash tools/verify-tree.sh` يفحص ذلك).
 
-## 3.5) النسخ الأربع
+## 3.5) صور OrangeFox الحالية (ستة ملفات تعريف)
 
-`make-vendor-boot.sh` ينتج الآن أربع صور في `out/target/product/rodin/`:
+يعتمد OrangeFox على `prebuilt/vendor_boot_profiles.json` ويبني ستة ملفات تعريف
+معزولة: `os3_global` و`os3_cn` و`os4_global` و`os4_cn` و`aosp16` (Lunaris AOSP
+3.14) و`aosp17` (PixelOS 17.0). أسماء الصور المنشورة في GitHub Release كملفات
+مستقلة (بلا أي ZIP) تكون:
 
 | الصورة | متى تُستعمل |
 |---|---|
-| `vendor_boot-rodin-HOS-AVB-ENABLED.img` | روم هايبر/ستوك بتوقيع AVB الطبيعي |
-| `vendor_boot-rodin-HOS-AVB-DISABLED.img` | روم يتطلب تعطيل AVB في المرحلة الأولى |
-| `vendor_boot-rodin-AOSP-AVB-ENABLED.img` | روم AOSP — يحتاج `prebuilt/aosp/` |
-| `vendor_boot-rodin-AOSP-AVB-DISABLED.img` | روم AOSP مع AVB معطّل |
+| `OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img` | HyperOS 3 Global `OS3.0.302.0.WOJMIXM` |
+| `OrangeFox-rodin-HyperOS3-CN-AVB-ENABLED.img` | HyperOS 3 China `OS3.0.305.0.WOJCNXM` |
+| `OrangeFox-rodin-HyperOS4-Global-AVB-ENABLED.img` | HyperOS 4 Global `OS4.0.2.0.XOJMIXM` |
+| `OrangeFox-rodin-HyperOS4-CN-AVB-ENABLED.img` | HyperOS 4 China `OS4.0.5.0.XOJCNXM` |
+| `OrangeFox-rodin-AOSP16-AVB-ENABLED.img` | AOSP 16 (Lunaris AOSP 3.14) |
+| `OrangeFox-rodin-AOSP17-AVB-ENABLED.img` | AOSP 17 (PixelOS 17.0) |
 
-نسخ `AVB-DISABLED` لا تكتب أي شيء في bootconfig؛ الفرق الوحيد أنها مُجرَّدة من
-`avb`/`avb_keys` في `first_stage_ramdisk/**/fstab.*` داخل كلا الجزئين (الـplatform
-والاسترجاع)، ثم يُعاد ضغط الـplatform كما هو. هذا يطابق ما يفعله المرجع المُتحقَّق
-منه على نفس اللوح.
+ولكل ملف تعريف نسخة `AVB-DISABLED` مقابلة تزيل `avb`/`avb_keys` من first-stage
+fstab فقط دون كتابة أي تجاوز في bootconfig. تنشر CI كل `.img` مع `.sha256`
+الخاص به وملفات `RODIN-ORANGEFOX-SHA256SUMS.txt` و`RODIN-ORANGEFOX-OUTPUTS.tsv`
+و`RODIN-ORANGEFOX-BUILD.md` و`build-info.md` كأصول Release منفصلة، كي ينزّل
+المستخدم صورته فقط. صور AOSP تحتفظ بمنصتها وbootconfig وDTB الخام (FDT غير
+ملفوف) وبصمة AVB الخاصة بكل روم، ولا تستخدم أي جزء من HyperOS.
 
 > **تحذير الجدول الأول**: لا تجعل أي ملف داخل قطعة الاسترجاع يحمل نفس مسار ملف
 > في قطعة الـplatform (خصوصاً `first_stage_ramdisk/fstab.mt6899`)؛ فالأجزاء تُفكّ
 > بالترتيب وملف الاسترجاع يحجب ملف الفيرموير — وهو سبب التوقف عند لوجو POCO.
 
-لزوج AOSP، استورد مدخلاته من `vendor_boot.img` الخاص بالروم أولاً (لا يُخلط
-أبداً مع جزء هايبر):
-
-```bash
-bash device/xiaomi/rodin/tools/import-aosp-vendor-boot.sh /path/to/rom/vendor_boot.img
-# ثم نفس الأمر أعلاه؛ يبني الأربع
-```
-
-خيارات: `--profile hos|aosp|all` (افتراضياً all)، `--out-dir`، `--no-avb` (بلا
-أي AVB footer).
+خيارات `make-orangefox-vendor-boot.sh`: `--profile <id>|all` (الافتراضي
+`os3_global`)، `--out-dir`، `--both-avb`، `--no-avb --strip-avb-fstab`.
+وصورة `vendor_boot-rodin-HOS/AOSP-*` تخص المسار القديم `make-vendor-boot.sh`
+فقط.
 
 ## 4) الفلاش
 
@@ -111,7 +112,7 @@ bash device/xiaomi/rodin/tools/import-aosp-vendor-boot.sh /path/to/rom/vendor_bo
 adb reboot bootloader
 fastboot getvar current-slot
 fastboot getvar partition-size:vendor_boot     # يجب أن يطبع 0x4000000 (64 MiB)
-fastboot flash vendor_boot_a vendor_boot-rodin-HOS-AVB-ENABLED.img
+fastboot flash vendor_boot_a OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img
 fastboot reboot recovery
 ```
 

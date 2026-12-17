@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Profile manifest and validation for rodin vendor_boot packing.
 
-Each firmware profile (os3_global, os3_cn, os4_global, os4_cn, and optionally
-an imported AOSP profile) pins the exact stock vendor_boot image, platform
-ramdisk CPIO, kernel module count/vermagic and stock AVB footer fingerprint it
-came from.  The packer must never substitute another profile's baseline.
+Each firmware profile (HyperOS 3/4 Global/CN and AOSP 16/17) pins the exact
+stock vendor_boot image, platform ramdisk CPIO, kernel module count/vermagic and
+stock AVB footer fingerprint it came from.  The packer must never substitute
+another profile's baseline.
 """
 
 from __future__ import annotations
@@ -85,6 +85,7 @@ def load_manifest(path: Path | str = MANIFEST_PATH) -> dict:
         "platform_cpio_sha256": {},
         "avb_fingerprint": {},
     }
+    seen_file_tags: dict[str, str] = {}
     for pid, profile in data["profiles"].items():
         if not isinstance(profile, dict):
             raise ProfileError(f"{path}: profile {pid} is not an object")
@@ -94,6 +95,15 @@ def load_manifest(path: Path | str = MANIFEST_PATH) -> dict:
             raise ProfileError(f"{path}: profile {pid} has invalid stock image encoding")
         if profile.get("platform_encoding") not in PLATFORM_ENCODINGS:
             raise ProfileError(f"{path}: profile {pid} has invalid platform encoding")
+        file_tag = profile.get("file_tag")
+        if not isinstance(file_tag, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", file_tag or ""):
+            raise ProfileError(f"{path}: profile {pid} has invalid file_tag {file_tag!r}")
+        if file_tag in seen_file_tags:
+            raise ProfileError(
+                f"{path}: profiles {seen_file_tags[file_tag]} and {pid} share "
+                f"file_tag {file_tag}; output filenames must stay distinct"
+            )
+        seen_file_tags[file_tag] = pid
         for field in ("title", "os", "os_version", "region", "stock_image",
                       "platform", "stock_image_sha256", "stock_image_size",
                       "platform_cpio_sha256"):
@@ -102,17 +112,18 @@ def load_manifest(path: Path | str = MANIFEST_PATH) -> dict:
                 continue
             if not profile.get(field):
                 raise ProfileError(f"{path}: profile {pid} missing {field}")
-        if profile.get("kind") == "hos":
-            for field, seen_field in seen.items():
-                value = profile.get(field)
-                if not value:
-                    raise ProfileError(f"{path}: profile {pid} missing {field}")
-                if value in seen_field:
-                    raise ProfileError(
-                        f"{path}: profiles {seen_field[value]} and {pid} share "
-                        f"{field} {value}; firmware profiles must not mix"
-                    )
-                seen_field[value] = pid
+        for field, seen_field in seen.items():
+            value = profile.get(field)
+            if not value:
+                if profile.get("optional"):
+                    continue
+                raise ProfileError(f"{path}: profile {pid} missing {field}")
+            if value in seen_field:
+                raise ProfileError(
+                    f"{path}: profiles {seen_field[value]} and {pid} share "
+                    f"{field} {value}; firmware profiles must not mix"
+                )
+            seen_field[value] = pid
     return data
 
 
@@ -141,8 +152,8 @@ def select_profiles(manifest: dict, selection: str,
                 if selection == pid:
                     raise ProfileError(
                         f"the {pid} profile needs {', '.join(missing)}. "
-                        "Import a matching ROM vendor_boot first:\n"
-                        "  bash device/xiaomi/rodin/tools/import-aosp-vendor-boot.sh <vendor_boot.img>"
+                        "Restore its committed profile inputs or import a matching ROM "
+                        "vendor_boot with device/xiaomi/rodin/tools/import-aosp-vendor-boot.sh"
                     )
                 skipped.append(pid)
                 continue
@@ -312,14 +323,16 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
     elif module_count <= 0:
         raise ProfileError(f"{profile_id}: platform carries no kernel modules")
 
-    # DTB validation / disposable patched copy.
+    # DTB validation / disposable patched copy.  HyperOS ships the shared
+    # MTK-wrapped DTB whose xHCI usb-offload property must be patched out;
+    # the AOSP baselines ship an unwrapped FDT that is kept byte-for-byte.
     dtb_patched = work / "dtb.patched"
-    try:
-        patched, patch_info = pdtb.patch_wrapped_dtb(stock.dtb_blob)
-    except pdtb.DtbPatchError as exc:
-        raise ProfileError(f"{profile_id}: cannot patch stock DTB: {exc}") from exc
-    shared = manifest["shared_dtb"]
     if profile["kind"] == "hos":
+        try:
+            patched, patch_info = pdtb.patch_wrapped_dtb(stock.dtb_blob)
+        except pdtb.DtbPatchError as exc:
+            raise ProfileError(f"{profile_id}: cannot patch stock DTB: {exc}") from exc
+        shared = manifest["shared_dtb"]
         shared_path = device_dir / shared["path"]
         if not shared_path.is_file():
             raise ProfileError(f"missing shared DTB {shared['path']}")
@@ -332,8 +345,14 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
                 f"{profile_id}: stock image DTB {hashlib.sha256(stock.dtb_blob).hexdigest()} "
                 f"does not match the shared wrapped DTB {shared['sha256']}"
             )
-    if len(stock.dtb_blob) - len(patched) != 16 or patched[-64:] != stock.dtb_blob[-64:]:
-        raise ProfileError(f"{profile_id}: unexpected DTB patch result")
+        if len(stock.dtb_blob) - len(patched) != 16 or patched[-64:] != stock.dtb_blob[-64:]:
+            raise ProfileError(f"{profile_id}: unexpected DTB patch result")
+    else:
+        if len(stock.dtb_blob) < 40 or stock.dtb_blob[:4] != b"\xd0\x0d\xfe\xed":
+            raise ProfileError(
+                f"{profile_id}: AOSP stock DTB is not a raw FDT (magic {stock.dtb_blob[:4].hex()})"
+            )
+        patched = stock.dtb_blob
     dtb_patched.write_bytes(patched)
 
     # Bootconfig: HOS stock images carry none; AOSP carries its own imported file.
@@ -384,6 +403,7 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
         "os_version": profile["os_version"],
         "region": profile["region"],
         "kind": profile["kind"],
+        "file_tag": profile["file_tag"],
         "stock_path": str(stock_path),
         "stock_source": profile["stock_image"],
         "stock_source_encoding": profile.get("stock_image_encoding", "raw"),
@@ -573,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
                             continue
                     result = prepare_profile(pid, Path(tmp), Path(args.device_dir), manifest)
                     print(
-                        f"   {pid}: stock {result['stock_sha256'][:12]}…, "
+                        f"   {pid} ({result['file_tag']}): stock {result['stock_sha256'][:12]}…, "
                         f"platform {result['platform_cpio_sha256'][:12]}…, "
                         f"{result['module_count']} modules, "
                         f"vermagic {result['module_vermagic'] or '(mixed)'}, "

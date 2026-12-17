@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Per-firmware vendor_boot profiles for rodin. Every profile pins the exact stock vendor_boot.img (SHA-256) that must be used as its AVB/header/rollback baseline, the exact platform ramdisk CPIO (SHA-256), the module count and kernel vermagic, and the stock AVB footer fingerprint. Never substitute another profile's files.",
+  "note": "Per-firmware vendor_boot profiles for rodin. Every profile pins the exact stock vendor_boot.img (SHA-256) that must be used as its AVB/header/rollback baseline, the exact platform ramdisk CPIO (SHA-256), the module count and kernel vermagic, and the stock AVB footer fingerprint. Never substitute another profile's files. file_tag is the short, human-readable token embedded in the released image filename (OrangeFox-rodin-<file_tag>-AVB-<variant>.img).",
   "shared_dtb": {
     "path": "prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped",
     "sha256": "3417cb52607069aa942da6d7d323886cd753d2ea181783d0c05f1f12861d9cc6",
@@ -22,7 +22,8 @@
       "platform_cpio_sha256": "f10037083cb6fa3ee76c795a3dff33b6fcd64bb61cc293c4e8b9aad887f2403b",
       "module_count": 244,
       "module_vermagic": "6.6.118-android15-8-g461cf67b3067-4k",
-      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys"
+      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys",
+      "file_tag": "HyperOS3-Global"
     },
     "os3_cn": {
       "title": "HyperOS 3 China (OS3.0.305.0.WOJCNXM)",
@@ -39,7 +40,8 @@
       "platform_cpio_sha256": "bc247f6d0699bd59238b51264d24872278eaa4bdfe65ed924a273245984e3ed2",
       "module_count": 244,
       "module_vermagic": "6.6.118-android15-8-gafee0dfc1c72-4k",
-      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.305.0.WOJCNXM:user/release-keys"
+      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.305.0.WOJCNXM:user/release-keys",
+      "file_tag": "HyperOS3-CN"
     },
     "os4_global": {
       "title": "HyperOS 4 Global (OS4.0.2.0.XOJMIXM)",
@@ -56,7 +58,8 @@
       "platform_cpio_sha256": "4d4269ce018c1da12d082453c0fe52391d70ccb05326ad88cddf5eda9baf3a69",
       "module_count": 247,
       "module_vermagic": "6.6.118-android15-8-gb0395fa07b32-4k",
-      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys"
+      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys",
+      "file_tag": "HyperOS4-Global"
     },
     "os4_cn": {
       "title": "HyperOS 4 China (OS4.0.5.0.XOJCNXM)",
@@ -73,26 +76,46 @@
       "platform_cpio_sha256": "e5d7d281a71894aac05eb9a724371e717552064b3dd9a805f87577b1c3d59e2c",
       "module_count": 247,
       "module_vermagic": "6.6.118-android15-8-g54a15cf3acba-4k",
-      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.5.0.XOJCN:user/release-keys"
+      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.5.0.XOJCN:user/release-keys",
+      "file_tag": "HyperOS4-CN"
     },
-    "aosp": {
-      "title": "AOSP (imported ROM profile)",
+    "aosp16": {
+      "title": "AOSP 16 (Lunaris 3.14)",
       "os": "AOSP",
-      "os_version": "imported",
+      "os_version": "Android 16 (Lunaris-AOSP-3.14-20261209)",
       "region": "aosp",
       "kind": "aosp",
-      "optional": true,
-      "stock_image": "prebuilt/aosp/vendor_boot_stock.img",
-      "stock_image_encoding": "raw",
-      "stock_image_sha256": null,
+      "file_tag": "AOSP16",
+      "stock_image": "prebuilt/profiles/aosp16/vendor_boot_stock.img.zst",
+      "stock_image_encoding": "zstd",
+      "stock_image_sha256": "034e82bac386d20236956d31f3bbde13dc119590b0f75bf1f42a7d5395c8bb0f",
       "stock_image_size": 67108864,
-      "platform": "prebuilt/aosp/vendor_ramdisk00",
-      "platform_encoding": "lz4",
-      "platform_cpio_sha256": null,
-      "bootconfig": "prebuilt/aosp/bootconfig",
-      "module_count": null,
+      "platform": "prebuilt/profiles/aosp16/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "e059d749c2aa71b42c1ce3ea852ee80ef521859f572fdf53c7cec6ffd15c8240",
+      "bootconfig": "prebuilt/profiles/aosp16/bootconfig",
+      "module_count": 247,
+      "module_vermagic": "6.6.118-android15-8-gb0395fa07b32-4k",
+      "avb_fingerprint": "Xiaomi/lineage_rodin/rodin:16/BP4A.251205.006/eng.androi:user/release-keys"
+    },
+    "aosp17": {
+      "title": "AOSP 17 (PixelOS 17.0)",
+      "os": "AOSP",
+      "os_version": "Android 17 (PixelOS_rodin-17.0-20261123)",
+      "region": "aosp",
+      "kind": "aosp",
+      "file_tag": "AOSP17",
+      "stock_image": "prebuilt/profiles/aosp17/vendor_boot_stock.img.zst",
+      "stock_image_encoding": "zstd",
+      "stock_image_sha256": "157ff359628faaa85b40bbea7d3a636bcb6464fe503d275c4d526e42ec48dd65",
+      "stock_image_size": 67108864,
+      "platform": "prebuilt/profiles/aosp17/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "85edbb110949851d1c8127dc88657ca65c948a3cf7325ba14098c99c9aec8670",
+      "bootconfig": "prebuilt/profiles/aosp17/bootconfig",
+      "module_count": 226,
       "module_vermagic": null,
-      "avb_fingerprint": null
+      "avb_fingerprint": "POCO/custom_rodin/rodin:17/CP2A.260605.016/eng.naokos:userdebug/release-keys"
     }
   }
 }

@@ -40,7 +40,8 @@
 #                                                           [--skip-elf-verify]
 #
 # Default profile: os3_global (kept for local backwards compatibility).
-# Outputs: vendor_boot-rodin-orangefox-<profile>-AVB-{ENABLED,DISABLED}.img,
+# Outputs per profile: OrangeFox-rodin-<file_tag>-AVB-{ENABLED,DISABLED}.img
+# (for example OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img),
 # per-image .sha256, RODIN-ORANGEFOX-SHA256SUMS.txt,
 # RODIN-ORANGEFOX-OUTPUTS.tsv and RODIN-ORANGEFOX-BUILD.md.
 #
@@ -285,7 +286,7 @@ emit_variant() {
         echo "   AVB footer verified"
     fi
 
-    local image_basename="vendor_boot-rodin-orangefox-${PID}-AVB-${label}.img"
+    local image_basename="OrangeFox-rodin-${P_FILE_TAG}-AVB-${label}.img"
     local out_image="${OUT_DIR_IMAGES}/${image_basename}"
     cp -f "${out_tmp}" "${out_image}"
     ( cd "${OUT_DIR_IMAGES}" && sha256sum "${image_basename}" > "${image_basename}.sha256" )
@@ -321,7 +322,7 @@ import sys
 
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 order = (
-    "id", "title", "os", "os_version", "region", "kind",
+    "id", "title", "os", "os_version", "region", "kind", "file_tag",
     "stock_path", "stock_source", "stock_source_encoding", "stock_sha256",
     "stock_fingerprint", "platform_cpio_path", "platform_source",
     "platform_cpio_sha256", "platform_encoding", "module_count",
@@ -337,7 +338,7 @@ for key in order:
     print(text)
 PY
 )
-    (( ${#pfields[@]} == 23 )) || die "${PID}: malformed prepared profile data"
+    (( ${#pfields[@]} == 24 )) || die "${PID}: malformed prepared profile data"
 
     PID="${pfields[0]}"
     P_TITLE="${pfields[1]}"
@@ -345,25 +346,26 @@ PY
     P_OS_VERSION="${pfields[3]}"
     P_REGION="${pfields[4]}"
     P_KIND="${pfields[5]}"
-    P_STOCK="${pfields[6]}"
-    P_STOCK_SOURCE="${pfields[7]}"
-    P_STOCK_SOURCE_ENCODING="${pfields[8]}"
-    P_STOCK_SHA="${pfields[9]}"
-    P_STOCK_FP="${pfields[10]}"
-    P_PLATFORM_CPIO="${pfields[11]}"
-    P_PLATFORM_SOURCE="${pfields[12]}"
-    P_PLATFORM_SHA="${pfields[13]}"
-    P_PLATFORM_ENCODING="${pfields[14]}"
-    P_MODULES="${pfields[15]}"
-    P_VERMAGIC="${pfields[16]}"
-    P_DTB="${pfields[17]}"
-    P_STOCK_DTB_SHA="${pfields[18]}"
-    P_BOOTCONFIG="${pfields[19]}"
-    P_BOOTCONFIG_SOURCE="${pfields[20]}"
-    P_BOOTCONFIG_BYTES="${pfields[21]}"
-    P_STOCK_AVB_FP="${pfields[22]}"
+    P_FILE_TAG="${pfields[6]}"
+    P_STOCK="${pfields[7]}"
+    P_STOCK_SOURCE="${pfields[8]}"
+    P_STOCK_SOURCE_ENCODING="${pfields[9]}"
+    P_STOCK_SHA="${pfields[10]}"
+    P_STOCK_FP="${pfields[11]}"
+    P_PLATFORM_CPIO="${pfields[12]}"
+    P_PLATFORM_SOURCE="${pfields[13]}"
+    P_PLATFORM_SHA="${pfields[14]}"
+    P_PLATFORM_ENCODING="${pfields[15]}"
+    P_MODULES="${pfields[16]}"
+    P_VERMAGIC="${pfields[17]}"
+    P_DTB="${pfields[18]}"
+    P_STOCK_DTB_SHA="${pfields[19]}"
+    P_BOOTCONFIG="${pfields[20]}"
+    P_BOOTCONFIG_SOURCE="${pfields[21]}"
+    P_BOOTCONFIG_BYTES="${pfields[22]}"
+    P_STOCK_AVB_FP="${pfields[23]}"
 
-    printf '   %s — %s (%s, %s, %s)\n' "${PID}" "${P_TITLE}" "${P_OS}" "${P_REGION}" "${P_KIND}"
+    printf '   %s (%s) — %s (%s, %s, %s)\n' "${PID}" "${P_FILE_TAG}" "${P_TITLE}" "${P_OS}" "${P_REGION}" "${P_KIND}"
     printf '   stock: %s sha256 %s\n' "${P_STOCK_SOURCE}" "${P_STOCK_SHA}"
     printf '   platform: %s cpio %s (%s modules, vermagic %s)\n' \
         "${P_PLATFORM_SOURCE}" "${P_PLATFORM_SHA}" "${P_MODULES}" "${P_VERMAGIC}"
@@ -465,8 +467,9 @@ lines += [
     "listed above (same SHA-256); never cross-flash a baseline from another profile.",
     "AVB-DISABLED outputs remove first-stage AVB fstab flags and carry no AVB footer;",
     "AVB-ENABLED outputs keep the stock fstab flags and carry the stock fingerprint's",
-    "unsigned AVB hash footer. No image in this artifact is flash-approved or",
-    "hardware-certified by static/cloud build checks.",
+    "unsigned AVB hash footer. These files are published separately (never bundled",
+    "into one archive); download only the image matching your firmware. No image is",
+    "flash-approved or hardware-certified by static/cloud build checks.",
     "",
 ]
 out_path.write_text("\n".join(lines), encoding="utf-8")

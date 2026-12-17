@@ -19,6 +19,10 @@
 # the recovery props and the output zip name.
 FOX_TARGET_DEVICES := rodin
 
+# Maintainer shown in the OrangeFox About page. The patcher installs the
+# matching maintainer photo and splash background into the pinned theme.
+OF_MAINTAINER := nader
+
 # Keep LZ4 for the recovery fragment, matching the stock vendor_boot
 # compression. BoardConfig.mk already sets BOARD_RAMDISK_USE_LZ4.
 OF_USE_LZ4_COMPRESSION := 1

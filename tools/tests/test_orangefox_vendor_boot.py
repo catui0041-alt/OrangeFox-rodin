@@ -55,6 +55,11 @@ def make_recovery_root(root: Path) -> None:
         DEVICE / "recovery/root/vendor/etc/vintf/manifest.xml",
         root / "vendor/etc/vintf/manifest.xml",
     )
+    boot_manifest = "vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml"
+    shutil.copyfile(
+        DEVICE / "recovery/root" / boot_manifest,
+        root / boot_manifest,
+    )
     for frag in (DEVICE / "proprietary/vendor/etc/vintf/manifest").glob("*.xml"):
         shutil.copyfile(frag, root / "vendor/etc/vintf/manifest" / frag.name)
     # The build installs these two vendor device fragments separately; the
@@ -145,7 +150,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
     def test_no_avb_repack_preserves_stock_platform_and_patches_dtb(self) -> None:
         result = self.run_script("--no-avb")
         self.assertEqual(result.returncode, 0, result.stderr)
-        image = self.images / "vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img"
+        image = self.images / "OrangeFox-rodin-HyperOS3-Global-AVB-DISABLED.img"
         self.assertTrue(image.is_file())
 
         stock = vbt.VendorBoot(str(DEVICE / "prebuilt/vendor_boot_stock.img"))
@@ -213,7 +218,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("carries", result.stderr)
         self.assertIn("first_stage_ramdisk/fstab.mt6899", result.stderr)
-        self.assertFalse((self.images / "vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img").exists())
+        self.assertFalse((self.images / "OrangeFox-rodin-HyperOS3-Global-AVB-DISABLED.img").exists())
 
     def test_refuses_aosp_named_first_stage_fstab(self) -> None:
         write(self.root / "first_stage_ramdisk/system/etc/fstab.mt6899", "system /system erofs ro\n")
@@ -227,9 +232,9 @@ class OrangeFoxPackerTests(unittest.TestCase):
             "--profile", "os4_cn", "--no-avb", "--strip-avb-fstab"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        image = self.images / "vendor_boot-rodin-orangefox-os4_cn-AVB-DISABLED.img"
+        image = self.images / "OrangeFox-rodin-HyperOS4-CN-AVB-DISABLED.img"
         self.assertTrue(image.is_file())
-        self.assertFalse((self.images / "vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img").exists())
+        self.assertFalse((self.images / "OrangeFox-rodin-HyperOS3-Global-AVB-DISABLED.img").exists())
         out = vbt.VendorBoot(str(image))
         self.assertEqual(out.size, 67108864)
         self.assertEqual([e["type"] for e in out.ramdisks], [1, 2])
@@ -261,7 +266,30 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertIn("Recovery product identity (not AVB identity)", md)
         self.assertIn("os3_global", md)
         sums = (self.images / "RODIN-ORANGEFOX-SHA256SUMS.txt").read_text()
-        self.assertIn("vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img", sums)
+        self.assertIn("OrangeFox-rodin-HyperOS3-Global-AVB-DISABLED.img", sums)
+
+    def test_aosp16_profile_keeps_raw_fdt_and_bootconfig(self) -> None:
+        result = self.run_script("--profile", "aosp16", "--no-avb", "--strip-avb-fstab")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        image = self.images / "OrangeFox-rodin-AOSP16-AVB-DISABLED.img"
+        self.assertTrue(image.is_file())
+        verified = vbp.verify_image("aosp16", str(image), "DISABLED", strip_avb=True)
+        self.assertEqual(verified["module_count"], 247)
+        with tempfile.TemporaryDirectory(prefix="rodin-aosp16-") as tmp:
+            prepared = vbp.prepare_profile("aosp16", tmp)
+            stock = vbt.VendorBoot(prepared["stock_path"])
+            out = vbt.VendorBoot(str(image))
+            self.assertEqual(out.dtb_blob, stock.dtb_blob)
+            self.assertEqual(out.dtb_blob[:4], b"\xd0\x0d\xfe\xed")
+            self.assertEqual(out.bootconfig_size, 149)
+            self.assertIn(b"androidboot.hypervisor.version=GenieZone",
+                          out.raw[out.bootconfig_start:out.bootconfig_start + out.bootconfig_size])
+        with tempfile.TemporaryDirectory(prefix="rodin-aosp17-") as tmp:
+            prepared17 = vbp.prepare_profile("aosp17", tmp)
+            self.assertEqual(prepared17["module_count"], 226)
+            self.assertEqual(prepared17["module_vermagic"], "")
+            self.assertEqual(sorted(prepared17["observed_vermagics"].values()), [1, 225])
+            self.assertEqual(prepared17["bootconfig_bytes"], 28)
 
     def test_refuses_a_recovery_root_without_essentials(self) -> None:
         (self.root / "system/bin/adbd").unlink()
@@ -269,7 +297,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing", result.stderr)
         self.assertIn("system/bin/adbd", result.stderr)
-        self.assertFalse((self.images / "vendor_boot-rodin-orangefox-os3_global-AVB-DISABLED.img").exists())
+        self.assertFalse((self.images / "OrangeFox-rodin-HyperOS3-Global-AVB-DISABLED.img").exists())
 
     def test_import_aosp_rejects_hyperos_stock_image(self) -> None:
         aosp_dir = DEVICE / "prebuilt/aosp"

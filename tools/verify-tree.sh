@@ -59,6 +59,16 @@ required=(
     "device/xiaomi/rodin/prebuilt/profiles/os4_global/vendor_boot_stock.img.zst"
     "device/xiaomi/rodin/prebuilt/profiles/os4_cn/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/profiles/os4_cn/vendor_boot_stock.img.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/aosp16/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/aosp16/vendor_boot_stock.img.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/aosp16/bootconfig"
+    "device/xiaomi/rodin/prebuilt/profiles/aosp17/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/aosp17/vendor_boot_stock.img.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/aosp17/bootconfig"
+    "device/xiaomi/rodin/prebuilt/branding/nader.jpg"
+    "device/xiaomi/rodin/prebuilt/branding/maintainer.png"
+    "device/xiaomi/rodin/prebuilt/branding/splash_user.png"
+    "device/xiaomi/rodin/recovery/root/vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml"
     "device/xiaomi/rodin/prebuilt/README.md"
     "device/xiaomi/rodin/prebuilt/haptics/firmware/aw8697_haptic.bin"
     "device/xiaomi/rodin/prebuilt/haptics/README.md"
@@ -598,32 +608,42 @@ note "firmware profiles"
 # files from another profile. This validates the committed inputs and the
 # static wiring; it is not hardware boot evidence.
 ofox_script="${DEVICE_DIR}/tools/make-orangefox-vendor-boot.sh"
-if python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest --skip-optional >/dev/null 2>&1; then
-    pass "all committed HyperOS profiles validate against their pinned stock/platform baselines"
+if python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest >/dev/null 2>&1; then
+    pass "all committed HyperOS and AOSP profiles validate against their pinned stock/platform baselines"
 else
     fail "profile manifest validation failed"
-    python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest --skip-optional || true
+    python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest || true
 fi
 if python3 - "${DEVICE_DIR}/prebuilt/vendor_boot_profiles.json" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 p = data["profiles"]
-expected = {"os3_global", "os3_cn", "os4_global", "os4_cn", "aosp"}
+expected = {"os3_global", "os3_cn", "os4_global", "os4_cn", "aosp16", "aosp17"}
 assert set(p) == expected, sorted(p)
-assert p["aosp"].get("optional") is True
-for name in expected - {"aosp"}:
+tags = {"os3_global": "HyperOS3-Global", "os3_cn": "HyperOS3-CN",
+        "os4_global": "HyperOS4-Global", "os4_cn": "HyperOS4-CN",
+        "aosp16": "AOSP16", "aosp17": "AOSP17"}
+for name in ("os3_global", "os3_cn", "os4_global", "os4_cn"):
     assert p[name]["kind"] == "hos", name
     assert p[name]["module_count"] in (244, 247), name
+    assert p[name]["file_tag"] == tags[name], name
     assert p[name]["avb_fingerprint"], name
-aosp = p["aosp"]
-assert aosp["kind"] == "aosp"
-assert aosp["platform"] == "prebuilt/aosp/vendor_ramdisk00"
-assert aosp["platform"] != p["os3_global"]["platform"]
+assert not any(x.get("optional") for x in p.values())
+for name, count in (("aosp16", 247), ("aosp17", 226)):
+    a = p[name]
+    assert a["kind"] == "aosp", name
+    assert a["file_tag"] == tags[name], name
+    assert a["bootconfig"] == f"prebuilt/profiles/{name}/bootconfig", name
+    assert a["platform"].startswith(f"prebuilt/profiles/{name}/"), name
+    assert a["platform"] != p["os3_global"]["platform"], name
+    assert a["module_count"] == count, name
+    assert a["avb_fingerprint"], name
+assert p["aosp17"]["module_vermagic"] is None
 PY
 then
-    pass "the profile manifest declares the four HOS profiles and a separate optional AOSP profile"
+    pass "the profile manifest declares four HyperOS and two AOSP profiles with distinct file tags"
 else
-    fail "the profile manifest is missing a required profile or lets AOSP share the HOS platform"
+    fail "the profile manifest is missing a required profile, file tag or pinned baseline"
 fi
 ofox_missing=""
 for needle in \
@@ -636,7 +656,7 @@ for needle in \
     'first_stage_ramdisk/system/etc/fstab.mt6899' \
     'RODIN-ORANGEFOX-OUTPUTS.tsv' \
     'RODIN-ORANGEFOX-BUILD.md' \
-    'vendor_boot-rodin-orangefox-${PID}-AVB-${label}.img' \
+    'OrangeFox-rodin-${P_FILE_TAG}-AVB-${label}.img' \
     'AVB_FOOTER_RESERVE=69632' \
     'COMBINED_RAMDISK_LIMIT=62000000' \
     'zstd -19 -T1 -q -f' \
@@ -670,7 +690,7 @@ ofox_wf_missing=""
 for needle in \
     'profiles:' \
     '--profile "${{ inputs.profiles }}"' \
-    'check-manifest --skip-optional' \
+    'check-manifest' \
     '--strip-avb-fstab' \
     '--no-strip-avb-fstab' \
     'RODIN-ORANGEFOX-OUTPUTS.tsv'; do
@@ -804,6 +824,25 @@ if [[ -s "${platform_blob}" ]] && command -v lz4 >/dev/null 2>&1 && command -v c
     fi
 else
     echo "  skip  lz4/cpio or prebuilt/vendor_ramdisk00 missing, cannot inspect the platform fstab"
+fi
+
+note "branding and separate release assets"
+if [[ -f "${DEVICE_DIR}/fox_rodin.mk" ]] &&
+   grep -qF 'OF_MAINTAINER := nader' "${DEVICE_DIR}/fox_rodin.mk" &&
+   grep -qF 'def install_branding' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'prebuilt/branding/maintainer.png' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'prebuilt/branding/splash_user.png' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py"; then
+    pass "the maintainer name and photo are wired into the pinned OrangeFox theme by the patcher"
+else
+    fail "maintainer branding is missing from fox_rodin.mk, the patcher or prebuilt/branding"
+fi
+if grep -qF 'Publish individual release assets (no archive)' "${ofox_workflow}" &&
+   grep -qF 'OrangeFox-rodin-*.img*' "${ofox_workflow}" &&
+   grep -qF 'contents: write' "${ofox_workflow}" &&
+   ! grep -qF 'Upload the image' "${ofox_workflow}"; then
+    pass "the workflow publishes each OrangeFox-rodin image as a separate release asset (no image ZIP)"
+else
+    fail "workflow does not publish individual release assets without an image ZIP"
 fi
 
 note "release profiles"

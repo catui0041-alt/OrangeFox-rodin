@@ -51,13 +51,20 @@ rodin ليس جهاز recovery تقليدي:
 الهاتف. لا توقّع الصورة بمفتاح: الصورة الأصلية `algorithm NONE` والعيب الحقيقي
 في التوقيع بمفتاح اختبار أن شكله مختلف (2112 بايت بدل 704).
 
-### الإصدارات الأربعة
+### إصدارات OrangeFox (ستة ملفات تعريف معزولة)
 
-زوج **HOS** من `prebuilt/vendor_ramdisk00`، وزوج **AOSP** من
-`prebuilt/aosp/vendor_ramdisk00` (يُستورد بـ`tools/import-aosp-vendor-boot.sh`
-من `vendor_boot.img` الخاص بالروم — لا يُخلطان أبداً)، ولكل زوج نسخة AVB
-مفعّلة وأخرى معطّلة (تجريد `avb`/`avb_keys` من first-stage fstab فقط، بلا أي
-تجاوز في bootconfig).
+يدعم OrangeFox الآن ستة ملفات تعريف مثبّتة بالبصمات: HyperOS 3/4 Global/CN
+(`os3_global`, `os3_cn`, `os4_global`, `os4_cn`) و AOSP 16/17 (`aosp16` من
+Lunaris AOSP 3.14 و`aosp17` من PixelOS 17.0). لكل ملف تعريف نسختا AVB
+(مفعّلة/معطّلة)، وتصدر كل صورة كملف منفصل في GitHub Release بلا أي ZIP جامع،
+وأسماؤها تحمل `rodin` ووسمًا واضحًا مثل:
+`OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img`،
+`OrangeFox-rodin-HyperOS4-CN-AVB-DISABLED.img`،
+`OrangeFox-rodin-AOSP16-AVB-ENABLED.img`،
+`OrangeFox-rodin-AOSP17-AVB-DISABLED.img`.
+لا تُخلط أبدًا منصات HyperOS مع AOSP أو منطقة مع أخرى أو OS3 مع OS4. طريقة
+`import-aosp-vendor-boot.sh` القديمة تبقى لاستيراد روم AOSP جديد فقط، ومدخلات
+aosp16/aosp17 مثبّتة في `prebuilt/profiles/`.
 
 ## المحتويات
 
@@ -77,7 +84,8 @@ device/xiaomi/rodin/
     ├── vendor_ramdisk.py       فكّ lz4 + قراءة cpio ببايثون خالص (بدون tools)
     ├── collect-blobs.sh        جمع الـ blobs + الوحدات (+ --check)
     ├── import-aosp-vendor-boot.sh  استيراد platform الـ AOSP + bootconfig من روم
-    ├── make-vendor-boot.sh     تجميع أربع صور (HOS/AOSP × AVB) + حماية الحجم
+    ├── vendor_boot_profiles.py التحقق من ستة ملفات تعريف معزولة
+    ├── make-vendor-boot.sh     المسار القديم (HOS/AOSP × AVB) + حماية الحجم
     └── make-orangefox-vendor-boot.sh  تجميع vendor_boot لـ OrangeFox
 .github/workflows/pbrp-build.yml      البناء السحابي لـ PBRP
 .github/workflows/orangefox-build.yml البناء السحابي لـ OrangeFox (تشغيل يدوي فقط)
@@ -149,10 +157,14 @@ mka vendorbootimage avbtool
 bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh
 ```
 
-الناتج `vendor_boot-rodin-orangefox-AVB-ENABLED.img` يحتفظ بـ platform
-الفلاشة الأصلية و DTB وغلاف AVB، ويستبدل جزئية الـ recovery فقط. المنتج
-يستخدم `PRODUCT_SHIPPING_API_LEVEL := 35` المقاس من `prop.default` الأصلي.
-لا صورة من هذا المسار مُعتمدة للفلاش، والاختبار على العتاد ما زال مطلوباً.
+الناتج لكل ملف تعريف مثل `OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img`
+أو `OrangeFox-rodin-AOSP17-AVB-DISABLED.img` يحتفظ بـ platform الفلاشة
+الأصلية و DTB/الغلاف الخاص بملف التعريف، ويستبدل جزئية الـ recovery فقط.
+تُنشر الصور كملفات مستقلة (`.img` و`.img.sha256` وملفات الفحص والتقرير) في
+GitHub Release بلا ZIP جامع. هوية المشرف في صفحة About وشاشة البداية هي
+`nader` مع صورته، ويُركّبها `tools/patch-orangefox-recovery.py` أثناء البناء
+مع إصلاحات اللغة العربية والاهتزاز والسجلات. لا صورة من هذا المسار مُعتمدة
+للفلاش، والاختبار على العتاد ما زال مطلوباً.
 
 أول بناء ناجح: [run 46431159944](https://github.com/catui0041-alt/PitchBlack-rodin/actions/runs/46431159944)
 على commit `cf8e499`. الصورة 67,108,864 بايت، وSHA-256:

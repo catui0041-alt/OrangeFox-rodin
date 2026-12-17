@@ -14,6 +14,8 @@ the recovery image is built, so the pinned commits themselves never change:
 * twrp-functions.cpp: never write compressed recovery logs into a nearly full
   /cache (ENOSPC from pigz); fall back to /data or skip cleanly, and harden
   Copy_Log's pipe/open/wait handling.
+* theme branding: install the maintainer photo (nader) as the About
+  maintainer_img and as the portrait splash background (Splash/user.png).
 
 Usage: python3 patch-orangefox-recovery.py <OrangeFox source root>
 """
@@ -323,6 +325,22 @@ def patch_twrp_functions(source_root: Path) -> None:
     path.write_text(text)
 
 
+def install_branding(source_root: Path) -> None:
+    """Copy the tracked nader branding PNGs over the default theme resources."""
+    device_root = Path(__file__).resolve().parent.parent
+    assets = {
+        device_root / "prebuilt/branding/maintainer.png":
+            source_root / "bootable/recovery/gui/theme/portrait_hdpi/images/Default/About/maintainer.png",
+        device_root / "prebuilt/branding/splash_user.png":
+            source_root / "bootable/recovery/gui/theme/portrait_hdpi/images/Splash/user.png",
+    }
+    for src, dst in assets.items():
+        require(src.is_file(), f"missing branding asset {src}")
+        require(dst.parent.is_dir(), f"theme branding directory missing: {dst.parent.relative_to(source_root)}")
+        if not dst.is_file() or dst.read_bytes() != src.read_bytes():
+            dst.write_bytes(src.read_bytes())
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: patch-orangefox-recovery.py <OrangeFox source root>", file=sys.stderr)
@@ -335,10 +353,11 @@ def main() -> int:
         patch_events(root)
         patch_pages(root)
         patch_twrp_functions(root)
+        install_branding(root)
     except (OSError, PatchError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print("Applied rodin recovery source fixes to", root)
+    print("Applied rodin recovery source fixes and nader branding to", root)
     return 0
 
 

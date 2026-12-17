@@ -65,7 +65,8 @@ on:
           - os3_cn
           - os4_global
           - os4_cn
-          - aosp
+          - aosp16
+          - aosp17
       sign_image:
         description: Add the unsigned AVB hash footer (stock NONE shape, no test key)
         required: true
@@ -78,7 +79,7 @@ on:
         type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: orangefox-rodin-${{ github.ref }}
@@ -198,7 +199,13 @@ jobs:
             device/xiaomi/rodin/prebuilt/profiles/os4_global/vendor_boot_stock.img.zst \
             device/xiaomi/rodin/prebuilt/profiles/os4_global/platform.cpio.zst \
             device/xiaomi/rodin/prebuilt/profiles/os4_cn/vendor_boot_stock.img.zst \
-            device/xiaomi/rodin/prebuilt/profiles/os4_cn/platform.cpio.zst
+            device/xiaomi/rodin/prebuilt/profiles/os4_cn/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp16/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp16/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp16/bootconfig \
+            device/xiaomi/rodin/prebuilt/profiles/aosp17/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp17/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp17/bootconfig
           do
             if [ ! -s "${tree}/${f}" ]; then
               echo "::error::missing ${f}. Run device/xiaomi/rodin/tools/extract-prebuilts.sh against a firmware dump and commit the result."
@@ -207,7 +214,7 @@ jobs:
           done
           [ "${missing}" -eq 0 ]
           test "$(stat -c %s "$tree/device/xiaomi/rodin/prebuilt/vendor_boot_stock.img")" -eq 67108864
-          python3 "$tree/device/xiaomi/rodin/tools/vendor_boot_profiles.py" check-manifest --skip-optional
+          python3 "$tree/device/xiaomi/rodin/tools/vendor_boot_profiles.py" check-manifest
           echo "prebuilts present"
 
       - name: Verify the device tree is self-consistent
@@ -498,7 +505,7 @@ jobs:
           # every selected firmware profile against its own pinned stock image,
           # platform, module count/vermagic and AVB fingerprint, then publishes
           # per-profile AVB-ENABLED and/or AVB-DISABLED images only after every
-          # check passes. Optional AOSP is skipped unless imported.
+          # check passes.
           bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh $flags \
             --profile "${{ inputs.profiles }}" \
             --out-dir "out/target/product/rodin" \
@@ -578,7 +585,7 @@ jobs:
         run: |
           set -euo pipefail
           install -d "$GITHUB_WORKSPACE/artifacts"
-          cp -f "$FOX_TOP/out/target/product/rodin"/vendor_boot-rodin-orangefox-*.img* \
+          cp -f "$FOX_TOP/out/target/product/rodin"/OrangeFox-rodin-*.img* \
             "$GITHUB_WORKSPACE/artifacts/"
           for f in \
             RODIN-ORANGEFOX-SHA256SUMS.txt \
@@ -618,15 +625,87 @@ jobs:
             echo "OS3/OS4 inputs. Keep each profile's matching stock vendor_boot rollback"
             echo "and agree one test first."
             echo "This is an unofficial OrangeFox build for the POCO X7 Pro / Redmi Turbo 4."
+            echo "Images are published as separate release assets, never as one bundled archive."
           } > "$GITHUB_WORKSPACE/artifacts/build-info.md"
 
-      - name: Upload the image
-        uses: actions/upload-artifact@v4
-        with:
-          name: orangefox-rodin-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts
-          if-no-files-found: error
-          retention-days: 14
+      - name: Publish individual release assets (no archive)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: rodin-build-${{ github.run_number }}-${{ github.run_attempt }}
+          RELEASE_TITLE: OrangeFox rodin build ${{ github.run_number }} (attempt ${{ github.run_attempt }})
+          BUILD_INFO: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
+
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          title = os.environ["RELEASE_TITLE"]
+          artifacts = Path(os.environ["GITHUB_WORKSPACE"]) / "artifacts"
+          api = f"https://api.github.com/repos/{repo}"
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          body = (artifacts / "build-info.md").read_text(encoding="utf-8")
+          create = urllib.request.Request(
+              f"{api}/releases",
+              data=json.dumps({
+                  "tag_name": tag,
+                  "target_commitish": os.environ["GITHUB_SHA"],
+                  "name": title,
+                  "body": body,
+                  "draft": False,
+                  "prerelease": False,
+                  "make_latest": "true",
+              }).encode("utf-8"),
+              headers={**headers, "Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(create, timeout=120) as resp:
+              release = json.load(resp)
+          upload_url = release["upload_url"].split("{", 1)[0]
+
+          files = []
+          for pattern in ("OrangeFox-rodin-*.img", "OrangeFox-rodin-*.img.sha256"):
+              files.extend(sorted(artifacts.glob(pattern)))
+          for name in ("RODIN-ORANGEFOX-SHA256SUMS.txt",
+                       "RODIN-ORANGEFOX-OUTPUTS.tsv",
+                       "RODIN-ORANGEFOX-BUILD.md",
+                       "build-info.md"):
+              files.append(artifacts / name)
+          if not any(p.suffix == ".img" for p in files):
+              raise SystemExit("no image files found for the release")
+          for path in files:
+              data = path.read_bytes()
+              req = urllib.request.Request(
+                  f"{upload_url}?name={urllib.parse.quote(path.name)}",
+                  data=data,
+                  headers={
+                      **headers,
+                      "Content-Type": "application/octet-stream",
+                      "Content-Length": str(len(data)),
+                  },
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=600) as resp:
+                  if resp.status not in (200, 201):
+                      raise SystemExit(f"upload failed for {path.name}: HTTP {resp.status}")
+              print(f"published {path.name} ({len(data)} bytes)")
+          print(release["html_url"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(f"### Release assets (no ZIP): {release['html_url']}\n\n")
+              for path in files:
+                  summary.write(f"- {path.name}\n")
+          PY
 
       - name: Upload the packer work directory
         if: ${{ inputs.keep_work }}

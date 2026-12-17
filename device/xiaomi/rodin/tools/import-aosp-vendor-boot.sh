@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 #
-# import-aosp-vendor-boot.sh — import the AOSP profile inputs into prebuilt/aosp/
+# import-aosp-vendor-boot.sh — legacy importer for prebuilt/aosp/
 #
-# The AOSP profile is a separate vendor/recovery environment: an AOSP ROM ships
-# its own vendor_boot with a platform ramdisk and bootconfig that do not match
-# the HyperOS firmware. This extracts those inputs from the ROM's own
-# vendor_boot.img (64 MiB, header v4) into prebuilt/aosp/ so the profile-aware
-# packers can build the AOSP AVB-enabled/disabled pair without ever mixing the
-# two platform layouts. A pinned HyperOS stock image, platform CPIO or AVB
-# fingerprint is rejected before anything is written.
+# Extracts a separate AOSP ROM's platform ramdisk and bootconfig from its
+# vendor_boot.img (64 MiB, header v4) into prebuilt/aosp/ for the legacy
+# make-vendor-boot.sh path. The supervised OrangeFox build uses the pinned
+# aosp16/aosp17 profiles in prebuilt/vendor_boot_profiles.json instead. A pinned
+# HyperOS stock image, platform CPIO or AVB fingerprint is rejected before
+# anything is written.
 #
 # Usage:
 #   bash device/xiaomi/rodin/tools/import-aosp-vendor-boot.sh <vendor_boot.img>
@@ -68,4 +67,4 @@ echo
 echo "== imported into ${DEST#"${DEVICE_DIR}"/}"
 sha256sum "${DEST}/vendor_ramdisk00" "${DEST}/bootconfig" "${DEST}/vendor_boot_stock.img"
 echo
-echo "Now build OrangeFox:  bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh --profile aosp"
+echo "Legacy import complete. The OrangeFox build uses the pinned aosp16/aosp17 profiles in prebuilt/vendor_boot_profiles.json."

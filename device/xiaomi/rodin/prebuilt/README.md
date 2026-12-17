@@ -27,7 +27,8 @@ identity** and must never be used to guess a profile's footer.
 | `os3_cn` | HyperOS 3 China `OS3.0.305.0.WOJCNXM` | `2a1c2e0cd5b734a0b91b5cf6f5c931f2e0072d11f26e63894e790d41b1c8b984` | `bc247f6d0699bd59238b51264d24872278eaa4bdfe65ed924a273245984e3ed2` | 244 / `6.6.118-android15-8-gafee0dfc1c72-4k` |
 | `os4_global` | HyperOS 4 Global `OS4.0.2.0.XOJMIXM` | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | `4d4269ce018c1da12d082453c0fe52391d70ccb05326ad88cddf5eda9baf3a69` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
 | `os4_cn` | HyperOS 4 China `OS4.0.5.0.XOJCNXM` | `206e4f72208af36f37f8f456b5083537cbed7057d574fee22f33bb9fc2ab28a7` | `e5d7d281a71894aac05eb9a724371e717552064b3dd9a805f87577b1c3d59e2c` | 247 / `6.6.118-android15-8-g54a15cf3acba-4k` |
-| `aosp` (optional) | Imported AOSP ROM | pinned only by local import | pinned only by local import | discovered at import/prepare |
+| `aosp16` | AOSP 16 Lunaris 3.14 (`Lunaris-AOSP-3.14-20261209`) | `034e82bac386d20236956d31f3bbde13dc119590b0f75bf1f42a7d5395c8bb0f` | `e059d749c2aa71b42c1ce3ea852ee80ef521859f572fdf53c7cec6ffd15c8240` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
+| `aosp17` | AOSP 17 PixelOS 17.0 (`PixelOS_rodin-17.0-20261123`) | `157ff359628faaa85b40bbea7d3a636bcb6464fe503d275c4d526e42ec48dd65` | `85edbb110949851d1c8127dc88657ca65c948a3cf7325ba14098c99c9aec8670` | 226 / mixed (`6.6.143-android15-8-ge6c23f621ca6-4k`: 225, `6.6.162-android15-8-g824580839cbc-dirty-4k`: 1) |
 
 Exact stock AVB footer fingerprints (raw footer bytes, checked against each
 stock image):
@@ -36,9 +37,12 @@ stock image):
 * `os3_cn` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.305.0.WOJCNXM:user/release-keys`
 * `os4_global` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys` (the stock footer literally says `XOJMI`, not `XOJMIXM`)
 * `os4_cn` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.5.0.XOJCN:user/release-keys` (the stock footer literally says `XOJCN`, not `XOJCNXM`)
+* `aosp16` — `Xiaomi/lineage_rodin/rodin:16/BP4A.251205.006/eng.androi:user/release-keys`
+* `aosp17` — `POCO/custom_rodin/rodin:17/CP2A.260605.016/eng.naokos:userdebug/release-keys`
 
-All four stock images share header v4, a 64 MiB (67,108,864 bytes) partition
-size, page size 4096, header size 2128, zero-length stock bootconfig, cmdline
+All six stock images have header v4, a 64 MiB (67,108,864 bytes) partition
+size and page size 4096. The four HyperOS stock images also share header size
+2128, zero-length stock bootconfig, cmdline
 `bootopt=64S3,32N2,64N2 erofs.reserved_pages=64`, and the identical 444,905-byte
 MediaTek-wrapped DTB
 (`prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped`, SHA-256
@@ -46,8 +50,11 @@ MediaTek-wrapped DTB
 platform ramdisks, recovery fragments, AVB footers and fingerprints differ:
 OS4 platforms carry 247 modules, adding `dynamic_readahead.ko`,
 `mi_wq_dynamic_priority.ko` and `node_cache.ko`; OS4 `prop.default`, sepolicy,
-contexts and e2fs/erofs tools are not OS3 bytes. **No merged firmware image is
-built or claimed.**
+contexts and e2fs/erofs tools are not OS3 bytes. The two AOSP baselines carry
+their own platform ramdisks, bootconfigs and unwrapped FDTs (documents carry
+`d00dfeed`); the packer leaves an AOSP raw FDT byte-for-byte unchanged instead
+of applying the HyperOS wrapped-DTB patch. **No merged firmware image is built
+or claimed.**
 
 ### Storage layout
 
@@ -56,14 +63,16 @@ built or claimed.**
 * `vendor_boot_stock.img` — untouched 64 MiB Global OS3 baseline (rollback image).
 * `vendor_ramdisk00` — LZ4 stock platform, 29,241,054 bytes (244 modules).
 
-The other HyperOS profiles are stored compressed to avoid committing three more
-64 MiB images and are decompressed to disposable work directories during checks:
+The other profiles are stored compressed to avoid committing five more 64 MiB
+images and are decompressed to disposable work directories during checks:
 
 | Profile directory | Files | Uncompressed | Compressed size |
 |---|---|---|---|
 | `profiles/os3_cn/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst` | 64 MiB + 72,104,192 B | 33,662,843 B + 17,377,120 B |
 | `profiles/os4_global/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst` | 64 MiB + 72,265,216 B | 33,715,891 B + 17,412,158 B |
 | `profiles/os4_cn/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst` | 64 MiB + 72,265,472 B | 33,715,860 B + 17,410,541 B |
+| `profiles/aosp16/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst`, `bootconfig` | 64 MiB + 35,011,328 B + 149 B | 23,354,029 B + 7,726,670 B + 149 B |
+| `profiles/aosp17/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst`, `bootconfig` | 64 MiB + 43,010,048 B + 28 B | 29,307,301 B + 8,887,684 B + 28 B |
 
 `platform.cpio.zst` is the uncompressed stock type-1 CPIO from that profile's
 vendor_boot, compressed with zstd so its SHA-256 can be checked directly against
@@ -74,20 +83,26 @@ also pins module counts/vermagics, bootconfig expectations and DTB SHA-256.
 Validate all committed profile inputs without building:
 
 ```bash
-python3 device/xiaomi/rodin/tools/vendor_boot_profiles.py check-manifest --skip-optional
+python3 device/xiaomi/rodin/tools/vendor_boot_profiles.py check-manifest
 ```
 
 ### Building and outputs
 
 `tools/make-orangefox-vendor-boot.sh` defaults to `--profile os3_global` for
 backward compatibility and accepts `--profile <name>` or `--profile all`. Each
-output name carries its profile so files can never be mistaken for another
-region/OS:
+output name carries `rodin` and its short `file_tag` so files can never be
+mistaken for another device, region or OS:
 
 ```
-vendor_boot-rodin-orangefox-<profile>-AVB-ENABLED.img
-vendor_boot-rodin-orangefox-<profile>-AVB-DISABLED.img
+OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img
+OrangeFox-rodin-HyperOS3-Global-AVB-DISABLED.img
+OrangeFox-rodin-HyperOS3-CN-AVB-ENABLED.img
+OrangeFox-rodin-HyperOS4-Global-AVB-ENABLED.img
+OrangeFox-rodin-HyperOS4-CN-AVB-ENABLED.img
+OrangeFox-rodin-AOSP16-AVB-ENABLED.img
+OrangeFox-rodin-AOSP17-AVB-ENABLED.img
 ```
+(each profile has both `AVB-ENABLED` and `AVB-DISABLED` variants)
 
 * `AVB-ENABLED` keeps that profile's stock platform CPIO, stock bootconfig, the
   disposable patched stock DTB and an unsigned AVB hash footer carrying that
@@ -108,26 +123,27 @@ vendor_boot-rodin-orangefox-<profile>-AVB-DISABLED.img
   Static checks and CI do not prove hardware boot, FBE, touch, display, USB,
   Fastbootd or normal Android boot; no image here is flash-approved.
 
-### AOSP profile
+### AOSP profiles
 
-The AOSP profile is deliberately separate and optional. An AOSP ROM ships its
-own platform ramdisk and bootconfig; it must never reuse a HyperOS platform,
-stock image, AVB fingerprint or bootconfig. Import from a real AOSP ROM
-`vendor_boot.img` (64 MiB, header v4; rejected if it matches a pinned HyperOS
-stock image, platform CPIO or AVB fingerprint):
+The two AOSP profiles (`aosp16` from Lunaris AOSP 3.14 and `aosp17` from
+PixelOS 17.0) are separate from HyperOS and from each other. An AOSP ROM ships
+its own platform ramdisk, bootconfig, unwrapped FDT and AVB fingerprint; it must
+never reuse a HyperOS platform, stock image, AVB fingerprint or bootconfig. Both
+are committed and included in `--profile all`. Their platform CPIOs are kept
+verbatim (the HyperOS sanitizer is not applied), their raw FDTs are preserved
+byte-for-byte, and each keeps its own bootconfig and stock AVB fingerprint.
+
+To add a future AOSP ROM, the importer rejects any source matching a pinned
+HyperOS stock image, platform CPIO or AVB fingerprint; its legacy output path
+`prebuilt/aosp/` is not wired into the committed manifest:
 
 ```bash
 bash device/xiaomi/rodin/tools/import-aosp-vendor-boot.sh <aosp vendor_boot.img>
-bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh --profile aosp --both-avb --out-dir out/target/product/rodin
 ```
 
-`prebuilt/aosp/` is not committed here because no matching AOSP ROM base is
-identified in this tree. The reference AOSP prebuilts (`prebuilt/aosp/vendor_ramdisk00`
-and `bootconfig`) and a referring builder exist, but no matching AOSP
-`vendor_boot.img`/ROM base or pinned DTB provenance has been supplied, so AOSP
-reproduction remains unresolved and unverified. `--profile all` skips the
-optional AOSP profile with a notice until its inputs are imported; requesting
-`--profile aosp` without them is an error.
+For a committed profile, record the measured hashes, module count/vermagic,
+bootconfig and fingerprint in `prebuilt/vendor_boot_profiles.json` and store the
+compressed inputs under `prebuilt/profiles/<profile>/`.
 
 ## Recorded `os3_global` baseline provenance (measured, not assumed)
 
@@ -210,8 +226,8 @@ service; the packer permits at most seven recovery modules and never enables the
 loader. Compressed size guards are protective, not measured hardware limits.
 
 The baseline raw binaries are about 95 MiB (`vendor_boot_stock.img` 64 MiB plus
-`vendor_ramdisk00` ~28 MiB); the three compressed OS4/OS3-CN profile pairs add
-about 153 MiB. All individual files are below GitHub's 100 MiB hard limit. The
+`vendor_ramdisk00` ~28 MiB); the five compressed profile directories add about
+207 MiB. All individual files are below GitHub's 100 MiB hard limit. The
 repository intentionally commits these profile inputs so cloud builds are
-reproducible without downloading firmware; `prebuilt/aosp/` stays local until a
-matching AOSP ROM is imported.
+reproducible without downloading firmware; the legacy import path
+`prebuilt/aosp/` stays local/untracked.
