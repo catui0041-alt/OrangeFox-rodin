@@ -21,6 +21,7 @@ A device fragment placed under /system or a framework fragment placed under
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import re
 import sys
@@ -43,6 +44,7 @@ def _load_validator():
 
 
 REQUIRED_VENDOR_HALS: dict[tuple[str, str], str] = {
+    ("aidl", "android.hardware.boot"): "IBootControl/default",
     ("aidl", "android.hardware.security.keymint"): "IKeyMintDevice/default",
     ("aidl", "android.hardware.security.secureclock"): "ISecureClock/default",
     ("aidl", "android.hardware.security.sharedsecret"): "ISharedSecret/default",
@@ -81,8 +83,14 @@ VERSION_RE = re.compile(r"^(\d+)(?:\.(\d+))?$")
 ENTRYPOINT_SEARCH_DIRS: list[tuple[str, tuple[str, ...]]] = [
     ("system/bin/recovery", ("system/lib64", "system/lib64/bootstrap")),
     ("system/bin/servicemanager", ("system/lib64", "system/lib64/bootstrap")),
+    ("system/bin/logd", ("system/lib64", "system/lib64/bootstrap")),
+    ("system/bin/logcat", ("system/lib64", "system/lib64/bootstrap")),
     ("system/bin/keystore2", ("system/lib64", "system/lib64/bootstrap")),
     ("system/bin/se_omapi", ("system/lib64", "system/lib64/bootstrap")),
+    (
+        "system/bin/hw/android.hardware.boot-service.mtk_recovery",
+        ("system/lib64", "system/lib64/bootstrap", "vendor/lib64"),
+    ),
     ("vendor/bin/tee-supplicant", ("vendor/lib64", "system/lib64", "system/lib64/bootstrap")),
     (
         "vendor/bin/hw/android.hardware.security.keymint@3.0-service.mitee",
@@ -383,6 +391,33 @@ def verify_fstab_and_flags(files: dict[str, tuple[int, bytes]]) -> list[str]:
     return errors
 
 
+def verify_task_profiles(files: dict[str, tuple[int, bytes]]) -> list[str]:
+    """Verify recovery task_profiles.json so libprocessgroup and logd succeed."""
+    errors: list[str] = []
+    tp_path = "system/etc/task_profiles.json"
+    if tp_path not in files:
+        errors.append(f"missing {tp_path} (required by Android 16 logd set_sched_policy)")
+        return errors
+    try:
+        doc = json.loads(files[tp_path][1].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        errors.append(f"{tp_path}: invalid JSON: {exc}")
+        return errors
+    if not isinstance(doc, dict):
+        errors.append(f"{tp_path}: top-level JSON value must be an object")
+        return errors
+    names = {
+        entry.get("Name")
+        for key in ("Profiles", "AggregateProfiles")
+        for entry in doc.get(key, [])
+        if isinstance(entry, dict)
+    }
+    for required in ("SCHED_SP_BACKGROUND", "SCHED_SP_DEFAULT"):
+        if required not in names:
+            errors.append(f"{tp_path}: missing required profile {required!r}")
+    return errors
+
+
 def verify_elf_closures(files: dict[str, tuple[int, bytes]]) -> list[str]:
     val = _load_validator()
     errors: list[str] = []
@@ -421,6 +456,7 @@ def main(argv: list[str] | None = None) -> int:
     errors: list[str] = []
     errors.extend(verify_vintf(files))
     errors.extend(verify_fstab_and_flags(files))
+    errors.extend(verify_task_profiles(files))
     if not args.skip_elf:
         errors.extend(verify_elf_closures(files))
 
@@ -433,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         "   payload verified: normal VintfObject VINTF (vendor device manifests + "
         "system framework manifests, no conflicts, required HALs declared), "
-        "fstab/twrp.flags syntax OK" + ("" if args.skip_elf else ", ELF symbol closures OK")
+        "fstab/twrp.flags/task_profiles syntax OK" + ("" if args.skip_elf else ", ELF symbol closures OK")
     )
     return 0
 

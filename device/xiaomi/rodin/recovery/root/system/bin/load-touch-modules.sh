@@ -40,7 +40,7 @@ SE_NODE_WAIT_STEP="${RODIN_SE_NODE_WAIT_STEP:-0.2}"
 KEYMINT_WAIT_ATTEMPTS="${RODIN_KEYMINT_WAIT_ATTEMPTS:-50}"
 KEYMINT_WAIT_STEP="${RODIN_KEYMINT_WAIT_STEP:-0.2}"
 KEYMINT_SETTLE="${RODIN_KEYMINT_SETTLE:-0.3}"
-CRYPTO_WAIT_ATTEMPTS="${RODIN_CRYPTO_WAIT_ATTEMPTS:-40}"
+CRYPTO_WAIT_ATTEMPTS="${RODIN_CRYPTO_WAIT_ATTEMPTS:-16}"
 CRYPTO_WAIT_STEP="${RODIN_CRYPTO_WAIT_STEP:-0.5}"
 LATE_DIAG_DELAY="${RODIN_LATE_DIAG_DELAY:-8}"
 UDC_DIR="${RODIN_UDC_DIR:-/sys/class/udc}"
@@ -78,7 +78,7 @@ log_service_snapshot() {
     if ! command -v "${GETPROP_BIN}" >/dev/null 2>&1; then
         return 0
     fi
-    for svc in servicemanager keystore2 se_omapi adbd rodin_tee_supplicant rodin_keymint_mitee rodin_gatekeeper_mitee rodin_secure_element rodin_weaver_nxp; do
+    for svc in servicemanager logd rodin_boot_hal keystore2 se_omapi adbd rodin_tee_supplicant rodin_keymint_mitee rodin_gatekeeper_mitee rodin_secure_element rodin_weaver_nxp rodin_touchfeature; do
         val="$(get_prop "init.svc.${svc}")"
         log "svc ${svc}=${val:-unset}"
     done
@@ -402,7 +402,15 @@ case "${MODE}" in
         attempt=0
         marker="Successfully registered Keystore 2.0 service."
         while [ "${attempt}" -lt "${CRYPTO_WAIT_ATTEMPTS}" ]; do
-            if service_running keystore2 && command -v "${LOGCAT_BIN}" >/dev/null 2>&1; then
+            logd_state="$(get_prop init.svc.logd)"
+            if [ "${logd_state}" = "restarting" ] || [ "${logd_state}" = "stopped" ]; then
+                if service_running keystore2 && [ "${attempt}" -ge 2 ]; then
+                    log "warn: logd=${logd_state}; skipping remaining logcat wait while keystore2 is running"
+                    log_service_snapshot
+                    set_prop_safe vendor.rodin.crypto.ready 0
+                    exit 0
+                fi
+            elif service_running keystore2 && command -v "${LOGCAT_BIN}" >/dev/null 2>&1; then
                 if "${LOGCAT_BIN}" -b system -d 2>/dev/null | grep -q -F "${marker}"; then
                     log "keystore2 registered (attempt=$((attempt + 1)))"
                     set_prop_safe vendor.rodin.crypto.ready 1
@@ -414,8 +422,9 @@ case "${MODE}" in
         done
         log "warn: keystore2 registration marker not observed within wait window"
         log_service_snapshot
-        if command -v "${LOGCAT_BIN}" >/dev/null 2>&1; then
-            "${LOGCAT_BIN}" -b system -d 2>/dev/null | grep -i -E 'keystore|keymint|gatekeeper|tee|vold' | tail -n 40 >> "${LOG}" 2>/dev/null || true
+        logd_state="$(get_prop init.svc.logd)"
+        if [ "${logd_state}" != "restarting" ] && [ "${logd_state}" != "stopped" ] && command -v "${LOGCAT_BIN}" >/dev/null 2>&1; then
+            "${LOGCAT_BIN}" -b system -d 2>/dev/null | grep -i -E 'keystore|keymint|gatekeeper|tee|vold|boot' | tail -n 40 >> "${LOG}" 2>/dev/null || true
         fi
         set_prop_safe vendor.rodin.crypto.ready 0
         exit 0
@@ -429,12 +438,12 @@ case "${MODE}" in
             echo "=== rodin recovery late diagnostic snapshot ==="
             echo "kernel=${KVER}"
             echo "--- service states ---"
-            for svc in servicemanager keystore2 se_omapi adbd rodin_tee_supplicant rodin_keymint_mitee rodin_gatekeeper_mitee rodin_secure_element rodin_weaver_nxp; do
+            for svc in servicemanager logd rodin_boot_hal keystore2 se_omapi adbd rodin_tee_supplicant rodin_keymint_mitee rodin_gatekeeper_mitee rodin_secure_element rodin_weaver_nxp rodin_touchfeature; do
                 val="$(get_prop "init.svc.${svc}")"
                 echo "svc ${svc}=${val:-unset}"
             done
             echo "--- crypto/system props ---"
-            for prop in vendor.rodin.modules.ready vendor.rodin.tee.ready vendor.rodin.keymint.ready vendor.rodin.crypto.ready vendor.rodin.touch.ready vendor.rodin.haptics.ready vendor.teefs_state ro.hardware.gatekeeper twrp.all.users.decrypted sys.boot_completed; do
+            for prop in logd.ready vendor.rodin.modules.ready vendor.rodin.tee.ready vendor.rodin.keymint.ready vendor.rodin.crypto.ready vendor.rodin.touch.ready vendor.rodin.haptics.ready vendor.teefs_state ro.hardware.gatekeeper ro.crypto.fs_crypto_blkdev twrp.all.users.decrypted sys.boot_completed; do
                 val="$(get_prop "${prop}")"
                 echo "${prop}=${val:-unset}"
             done
@@ -444,7 +453,7 @@ case "${MODE}" in
                 [ -r "${manifest}" ] || continue
                 case "${manifest}" in
                     */vintf/manifest.xml) ;;
-                    *keymint*|*gatekeeper*|*secureclock*|*sharedsecret*|*weaver*|*secure_element*|*omapi*|*keystore2*|*health*) ;;
+                    *boot*|*keymint*|*gatekeeper*|*secureclock*|*sharedsecret*|*weaver*|*secure_element*|*omapi*|*keystore2*|*health*) ;;
                     *) continue ;;
                 esac
                 echo "--- manifest ${manifest} ---"

@@ -146,6 +146,7 @@ system/lib64/libm.so
 system/lib64/libdl.so
 system/etc/recovery.fstab
 system/etc/twrp.flags
+system/etc/task_profiles.json
 system/etc/vintf/manifest.xml
 vendor/etc/vintf/manifest.xml
 twres/ui.xml

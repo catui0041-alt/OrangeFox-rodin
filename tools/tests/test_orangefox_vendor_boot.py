@@ -40,6 +40,10 @@ def make_recovery_root(root: Path) -> None:
         DEVICE / "recovery/root/system/etc/twrp.flags",
         root / "system/etc/twrp.flags",
     )
+    shutil.copyfile(
+        DEVICE / "recovery/root/system/etc/task_profiles.json",
+        root / "system/etc/task_profiles.json",
+    )
     (root / "system/etc/vintf/manifest").mkdir(parents=True, exist_ok=True)
     (root / "vendor/etc/vintf/manifest").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(

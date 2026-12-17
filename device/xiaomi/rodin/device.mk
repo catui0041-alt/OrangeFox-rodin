@@ -73,6 +73,7 @@ PRODUCT_COPY_FILES += \
     $(DEVICE_PATH)/recovery/root/init.recovery.mitee.rc:recovery/root/init.recovery.mitee.rc \
     $(RODIN_RECOVERY_ETC)/recovery.fstab:recovery/root/system/etc/recovery.fstab \
     $(RODIN_RECOVERY_ETC)/twrp.flags:recovery/root/system/etc/twrp.flags \
+    $(RODIN_RECOVERY_ETC)/task_profiles.json:recovery/root/system/etc/task_profiles.json \
     $(RODIN_RECOVERY_ETC)/vintf/manifest.xml:recovery/root/system/etc/vintf/manifest.xml \
     $(DEVICE_PATH)/recovery/root/vendor/etc/vintf/manifest.xml:recovery/root/vendor/etc/vintf/manifest.xml
 

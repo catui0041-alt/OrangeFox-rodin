@@ -289,7 +289,14 @@ class SafetyTests(unittest.TestCase):
         self.assertNotIn("on property:vendor.rodin.touch.ready=1", mt_rc)
         self.assertIn("on property:twrp.all.users.decrypted=true", mitee)
         self.assertIn("on early-boot", mt_rc)
+        self.assertIn("service rodin_boot_hal /system/bin/hw/android.hardware.boot-service.mtk_recovery", mt_rc)
+        self.assertIn("interface aidl android.hardware.boot.IBootControl/default", mt_rc)
+        self.assertIn("service logd /system/bin/logd", mt_rc)
+        self.assertIn("socket logd stream 0666 root root", mt_rc)
+        self.assertIn("/vendor/odm/firmware/rodin_fts_thp_config.ini", mt_rc)
+        self.assertIn("/vendor/odm/etc/touch/dynamicrate.json", mt_rc)
         ordered = [
+            "start rodin_boot_hal",
             "exec_start rodin_tee_wait",
             "start rodin_keymint_mitee",
             "start rodin_gatekeeper_mitee",
@@ -297,6 +304,8 @@ class SafetyTests(unittest.TestCase):
             "exec_start rodin_se_nodes_wait",
             "start rodin_secure_element",
             "start rodin_weaver_nxp",
+            "chmod 0666 /dev/xiaomi-touch",
+            "start rodin_touchfeature",
             "exec_start rodin_touch_wait",
             "exec_start rodin_haptics_loader",
             "exec_start rodin_keymint_wait",
@@ -488,6 +497,7 @@ class SafetyTests(unittest.TestCase):
         self.assertLess(load_block.index("load_module scp"), load_block.index("load_module xiaomi_touch_rodin"))
 
     def test_vintf_and_fstab_payload_verification(self):
+        import sanitize_platform_cpio as spc
         import verify_ofox_payload as vop
 
         root = TOOLS.parent / "recovery/root"
@@ -499,6 +509,7 @@ class SafetyTests(unittest.TestCase):
             "vendor/etc/vintf/manifest.xml",
             "system/etc/twrp.flags",
             "system/etc/recovery.fstab",
+            "system/etc/task_profiles.json",
         ):
             files[rel] = (mode, (root / rel).read_bytes())
         for frag in sorted(prop_vintf.glob("*.xml")):
@@ -522,7 +533,7 @@ class SafetyTests(unittest.TestCase):
             b'<interface><name>IKeystoreService</name><instance>default</instance></interface></hal></manifest>',
         )
         # sanitize_platform_cpio relocates the platform AIDL boot fragment to
-        # /vendor; it must coexist with the recovery base HIDL boot declaration.
+        # /vendor; rodin_boot_hal serves android.hardware.boot.IBootControl/default.
         files["vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml"] = (
             mode,
             b'<manifest version="8.0" type="device"><hal format="aidl"><name>android.hardware.boot</name>'
@@ -531,6 +542,18 @@ class SafetyTests(unittest.TestCase):
 
         self.assertEqual(vop.verify_vintf(files), [])
         self.assertEqual(vop.verify_fstab_and_flags(files), [])
+        self.assertEqual(vop.verify_task_profiles(files), [])
+        self.assertIn("system/etc/init/logd.rc", spc.DROP_EXACT)
+
+        # Missing or incomplete task_profiles.json breaks Android 16 logd.
+        no_tp = dict(files)
+        del no_tp["system/etc/task_profiles.json"]
+        tp_errors = vop.verify_task_profiles(no_tp)
+        self.assertTrue(any("task_profiles.json" in e for e in tp_errors), tp_errors)
+        bad_tp = dict(files)
+        bad_tp["system/etc/task_profiles.json"] = (mode, b'{"Profiles": []}')
+        tp_errors = vop.verify_task_profiles(bad_tp)
+        self.assertTrue(any("SCHED_SP_BACKGROUND" in e for e in tp_errors), tp_errors)
 
         # Both base manifests are required on their own sides.
         broken = dict(files)
@@ -542,7 +565,11 @@ class SafetyTests(unittest.TestCase):
         vintf_errors = vop.verify_vintf(broken)
         self.assertTrue(any("vendor/etc/vintf/manifest.xml" in e for e in vintf_errors), vintf_errors)
 
-        # Vendor OMAPI declaration is required in the /vendor device tree.
+        # Vendor AIDL BootControl and OMAPI declarations are required.
+        no_boot = dict(files)
+        del no_boot["vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml"]
+        boot_errors = vop.verify_vintf(no_boot)
+        self.assertTrue(any("android.hardware.boot" in e for e in boot_errors), boot_errors)
         vendor_only = dict(files)
         del vendor_only["vendor/etc/vintf/manifest/se_omapi.xml"]
         omapi_errors = vop.verify_vintf(vendor_only)
@@ -583,11 +610,11 @@ class SafetyTests(unittest.TestCase):
 
         # Duplicate non-AIDL major version in a separate <hal> block fails.
         major = dict(files)
-        major["vendor/etc/vintf/manifest/boot-dup.xml"] = (
+        major["vendor/etc/vintf/manifest/health-dup.xml"] = (
             mode,
             b'<manifest version="8.0" type="device"><hal format="hidl">'
-            b'<name>android.hardware.boot</name><transport>hwbinder</transport>'
-            b'<fqname>@1.0::IBootControl/default</fqname></hal></manifest>',
+            b'<name>android.hardware.health</name><transport>hwbinder</transport>'
+            b'<fqname>@2.0::IHealth/default</fqname></hal></manifest>',
         )
         major_errors = vop.verify_vintf(major)
         self.assertTrue(any("conflicting VINTF major version" in e for e in major_errors), major_errors)
@@ -608,6 +635,8 @@ class SafetyTests(unittest.TestCase):
         board = (TOOLS.parent / "BoardConfig.mk").read_text()
         self.assertIn("TW_INCLUDE_OMAPI := true", board)
         self.assertIn("PLATFORM_SECURITY_PATCH := 2099-12-31", board)
+        blobs = (TOOLS.parent / "proprietary/vendor-blobs.mk").read_text()
+        self.assertIn("odm/firmware/rodin_fts_thp_config.ini:recovery/root/system/etc/rodin-touch/rodin_fts_thp_config.ini", blobs)
 
     def test_tree_verifier_does_not_claim_revision_difference_proves_rejection(self):
         verifier = (TOOLS.parents[3] / "tools/verify-tree.sh").read_text()

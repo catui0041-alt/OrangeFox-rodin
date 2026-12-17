@@ -21,19 +21,55 @@ on early-init
     mkdir /mnt/vendor/protect_s 0771 root system
     mkdir /mnt/vendor/mi_ext 0755 root system
 
-    # Expose touch libraries and THP configs where vendor.xiaomi.hw.touchfeature
-    # resolves /odm/{lib64,firmware} -> /vendor/odm/{lib64,firmware}.
+    # Expose touch libraries, THP configs (Goodix + FocalTech), and touch JSONs
+    # where vendor.xiaomi.hw.touchfeature resolves /odm/{lib64,firmware,etc} ->
+    # /vendor/odm/{lib64,firmware,etc}.
     mkdir /vendor/odm 0755 root root
     mkdir /vendor/odm/lib64 0755 root root
     mkdir /vendor/odm/firmware 0755 root root
+    mkdir /vendor/odm/etc 0755 root root
+    mkdir /vendor/odm/etc/touch 0755 root root
     symlink /system/lib64/rodin-touch/libtouchreport.so /vendor/odm/lib64/libtouchreport.so
     symlink /system/lib64/rodin-touch/libtouchreport_alg_goodix.so /vendor/odm/lib64/libtouchreport_alg_goodix.so
     symlink /system/lib64/rodin-touch/libtouchreport_alg_fts.so /vendor/odm/lib64/libtouchreport_alg_fts.so
     symlink /system/lib64/rodin-touch/libtouchreport_hal.so /vendor/odm/lib64/libtouchreport_hal.so
     symlink /system/lib64/rodin-touch/libtouchreport_sensor.so /vendor/odm/lib64/libtouchreport_sensor.so
     symlink /system/lib64/rodin-touch/libtensorflowlite_touch_c.so /vendor/odm/lib64/libtensorflowlite_touch_c.so
+    symlink /system/etc/rodin-touch/rodin_fts_thp_config.ini /vendor/odm/firmware/rodin_fts_thp_config.ini
     symlink /system/etc/rodin-touch/rodin_gtp_thp_config.ini /vendor/odm/firmware/rodin_gtp_thp_config.ini
     symlink /system/etc/rodin-touch/rodin_gtp_thp_config_vendor.ini /vendor/odm/firmware/rodin_gtp_thp_config_vendor.ini
+    symlink /system/etc/rodin-touch/dynamicrate.json /vendor/odm/etc/touch/dynamicrate.json
+    symlink /system/etc/rodin-touch/gameturbotool-control.json /vendor/odm/etc/touch/gameturbotool-control.json
+    symlink /system/etc/rodin-touch/gameturbotool.json /vendor/odm/etc/touch/gameturbotool.json
+
+# Override fox_16.0's init.recovery.logd.rc to also create the /dev/socket/logd
+# control socket needed by Android 16 logd CommandListener after DropPrivs().
+service logd /system/bin/logd
+    override
+    class core
+    socket logd stream 0666 root root
+    socket logdr seqpacket 0666 root root
+    socket logdw dgram+passcred 0222 root root
+    file /proc/kmsg r
+    file /dev/kmsg w
+    user root
+    group root
+    capabilities SYSLOG AUDIT_CONTROL SETGID SETUID
+    seclabel u:r:logd:s0
+
+# MediaTek AIDL BootControl HAL preserved from the stock platform ramdisk
+# together with libmtk_bsg.so and vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml.
+# Must be running before recovery mounts /data: vold's MetadataCrypt -> Checkpoint
+# path calls BootControlClient::WaitForService(), which blocks indefinitely if
+# IBootControl/default is declared in VINTF without an active provider.
+service rodin_boot_hal /system/bin/hw/android.hardware.boot-service.mtk_recovery
+    disabled
+    class early_hal
+    user root
+    group root system
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64
+    seclabel u:r:recovery:s0
+    interface aidl android.hardware.boot.IBootControl/default
 
 on init
     setprop sys.usb.ffs.aio_compat 1
@@ -48,6 +84,10 @@ on init
 # after `boot`, so they cannot gate recovery startup; drive every required
 # service explicitly here instead.
 on early-boot
+    # 0. Start MediaTek AIDL BootControl HAL early so vold checkpoint queries
+    #    and A/B slot operations resolve IBootControl/default without blocking.
+    start rodin_boot_hal
+
     # 1. tee-supplicant starts on `fs`; confirm it is stable, then bring up
     #    KeyMint and Gatekeeper before keystore2 needs KeyMint.
     exec_start rodin_tee_wait
@@ -67,6 +107,7 @@ on early-boot
 
     # 3. Touch and haptics have no crypto ordering requirement, but keep the
     #    existing wait-then-load-haptics order deterministic.
+    chmod 0666 /dev/xiaomi-touch
     start rodin_touchfeature
     exec_start rodin_touch_wait
     exec_start rodin_haptics_loader

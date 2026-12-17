@@ -37,6 +37,7 @@ DROP_EXACT = {
     "system/etc/init/hw/init.rc",
     "system/etc/init/android.hardware.boot-service.mtk_recovery.rc",
     "system/etc/init/android.hardware.health-service.example_recovery.rc",
+    "system/etc/init/logd.rc",
     "system/etc/init/recovery-persist.rc",
     "system/etc/init/recovery-refresh.rc",
     "system/etc/init/servicemanager.recovery.rc",

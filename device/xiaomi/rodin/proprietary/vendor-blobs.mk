@@ -68,8 +68,12 @@ RODIN_BLOB_REMAP := \
     touch/lib64/libmisight.so:recovery/root/system/lib64/rodin-touch/libmisight.so \
     touch/lib64/vendor.xiaomi.hw.touchfeature-V1-ndk.so:recovery/root/system/lib64/rodin-touch/vendor.xiaomi.hw.touchfeature-V1-ndk.so \
     odm/lib64/libtensorflowlite_touch_c.so:recovery/root/system/lib64/rodin-touch/libtensorflowlite_touch_c.so \
+    odm/firmware/rodin_fts_thp_config.ini:recovery/root/system/etc/rodin-touch/rodin_fts_thp_config.ini \
     odm/firmware/rodin_gtp_thp_config.ini:recovery/root/system/etc/rodin-touch/rodin_gtp_thp_config.ini \
     odm/firmware/rodin_gtp_thp_config_vendor.ini:recovery/root/system/etc/rodin-touch/rodin_gtp_thp_config_vendor.ini \
+    odm/etc/touch/dynamicrate.json:recovery/root/system/etc/rodin-touch/dynamicrate.json \
+    odm/etc/touch/gameturbotool-control.json:recovery/root/system/etc/rodin-touch/gameturbotool-control.json \
+    odm/etc/touch/gameturbotool.json:recovery/root/system/etc/rodin-touch/gameturbotool.json \
     vendor/lib64/ese_weaver.nxp.so:recovery/root/system/lib64/ese_weaver.nxp.so \
     vendor/lib64/libjc_keymint_transport.nxp.so:recovery/root/system/lib64/libjc_keymint_transport.nxp.so \
     vendor/lib64/libteecli.so:recovery/root/system/lib64/libteecli.so \
