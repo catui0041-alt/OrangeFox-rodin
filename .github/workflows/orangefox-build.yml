@@ -527,8 +527,7 @@ jobs:
             test -x "$avbtool"
           fi
           rows=0
-          while IFS=$'\t' read -r profile variant basename sha stock_source stock_sha fingerprint platform_source platform_cpio_sha modules vermagic bootconfig_bytes stripped_avb_fstab; do
-            [ "$profile" = "profile" ] && continue
+          while IFS=$'\x1f' read -r profile variant basename sha stock_source stock_sha fingerprint platform_source platform_cpio_sha modules vermagic bootconfig_bytes stripped_avb_fstab; do
             [ -n "$profile" ] || continue
             rows=$((rows + 1))
             image="${images_dir}/${basename}"
@@ -556,7 +555,18 @@ jobs:
             else
               test "$stripped_avb_fstab" = "1"
             fi
-          done < "$tsv"
+          done < <(python3 -c '
+          import csv, sys
+          cols = (
+              "profile", "variant", "image_basename", "image_sha256",
+              "stock_source", "stock_image_sha256", "stock_avb_fingerprint",
+              "platform_source", "platform_cpio_sha256", "module_count",
+              "module_vermagic", "bootconfig_bytes", "stripped_avb_fstab",
+          )
+          with open(sys.argv[1], newline="", encoding="utf-8") as fh:
+              for row in csv.DictReader(fh, delimiter="\t"):
+                  sys.stdout.write("\x1f".join(row[c] for c in cols) + "\n")
+          ' "$tsv")
           test "$rows" -gt 0
           # Cross-check the promised shape of the selected sign_image mode.
           if [ "${{ inputs.sign_image }}" = "false" ]; then

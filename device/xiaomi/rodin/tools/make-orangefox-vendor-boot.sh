@@ -456,10 +456,12 @@ lines = [
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
 ]
 for row in rows:
+    display_row = dict(row)
+    display_row["module_vermagic"] = row.get("module_vermagic") or "(mixed)"
     lines.append(
         "| {profile} | {variant} | `{image_basename}` | `{stock_image_sha256}` | "
         "`{stock_avb_fingerprint}` | {module_count} | `{module_vermagic}` | "
-        "`{platform_cpio_sha256}` | {bootconfig_bytes} | {stripped_avb_fstab} |".format(**row)
+        "`{platform_cpio_sha256}` | {bootconfig_bytes} | {stripped_avb_fstab} |".format(**display_row)
     )
 lines += [
     "",

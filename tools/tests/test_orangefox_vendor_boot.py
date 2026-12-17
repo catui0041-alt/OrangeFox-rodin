@@ -327,5 +327,50 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertEqual(aosp_dir.exists(), existed)
 
 
+    def test_workflow_validate_step_handles_empty_vermagic_tsv_column(self) -> None:
+        wf = (REPO / ".github/workflows/orangefox-build.yml").read_text(encoding="utf-8")
+        self.assertNotIn("IFS=$'\\t' read", wf)
+        self.assertIn("IFS=$'\\x1f' read -r profile variant", wf)
+        self.assertIn("csv.DictReader", wf)
+
+        tsv = (
+            "profile\tvariant\timage_basename\timage_sha256\tstock_source\t"
+            "stock_image_sha256\tstock_avb_fingerprint\tplatform_source\t"
+            "platform_cpio_sha256\tmodule_count\tmodule_vermagic\t"
+            "bootconfig_bytes\tstripped_avb_fstab\n"
+            "aosp17\tENABLED\tOrangeFox-rodin-AOSP17-AVB-ENABLED.img\taaa\t"
+            "stk\tbbb\tfp\tplt\tccc\t226\t\t28\t0\n"
+            "aosp17\tDISABLED\tOrangeFox-rodin-AOSP17-AVB-DISABLED.img\tddd\t"
+            "stk\tbbb\tfp\tplt\tccc\t226\t\t28\t1\n"
+        )
+        tsv_path = self.tmp / "outputs.tsv"
+        tsv_path.write_text(tsv, encoding="utf-8")
+        script = (
+            'tsv="$1"\n'
+            'while IFS=$\'\\x1f\' read -r profile variant basename sha stock_source '
+            'stock_sha fingerprint platform_source platform_cpio_sha modules vermagic '
+            'bootconfig_bytes stripped_avb_fstab; do\n'
+            '  echo "$profile|$variant|$modules|$vermagic|$bootconfig_bytes|$stripped_avb_fstab"\n'
+            'done < <(python3 -c \'\n'
+            'import csv, sys\n'
+            'cols = ("profile","variant","image_basename","image_sha256","stock_source","stock_image_sha256","stock_avb_fingerprint","platform_source","platform_cpio_sha256","module_count","module_vermagic","bootconfig_bytes","stripped_avb_fstab")\n'
+            'with open(sys.argv[1], newline="", encoding="utf-8") as fh:\n'
+            '    for row in csv.DictReader(fh, delimiter="\\t"):\n'
+            '        sys.stdout.write("\\x1f".join(row[c] for c in cols) + "\\n")\n'
+            '\' "$tsv")\n'
+        )
+        res = subprocess.run(
+            ["bash", "-c", script, "_", str(tsv_path)],
+            text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(
+            res.stdout.splitlines(),
+            [
+                "aosp17|ENABLED|226||28|0",
+                "aosp17|DISABLED|226||28|1",
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -702,10 +702,12 @@ for needle in \
     'RODIN-ORANGEFOX-OUTPUTS.tsv'; do
     grep -qF -- "${needle}" "${ofox_workflow}" || ofox_wf_missing="${ofox_wf_missing} ${needle}"
 done
-if [[ -z "${ofox_wf_missing}" ]]; then
+if [[ -z "${ofox_wf_missing}" ]] && ! grep -qF "IFS=\$'\\t' read" "${ofox_workflow}"; then
     pass "the OrangeFox workflow passes the profile selection and validates each output against its profile"
-else
+elif [[ -n "${ofox_wf_missing}" ]]; then
     fail "the OrangeFox workflow is missing:${ofox_wf_missing}"
+else
+    fail "the OrangeFox workflow uses IFS=\$'\\t' read, which collapses empty TSV columns (like mixed vermagic)"
 fi
 
 note "old-release log fixes"
