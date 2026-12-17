@@ -655,3 +655,30 @@ PBRP الخاصة API 34. لا مانع ثابتًا ظاهرًا، لكن هذ�
   فيرموير SIH6887 وانتظار عقدة activate ومسار اهتزاز معاير، بديل `/data`
   عند امتلاء `/cache`، وإزالة فحص `/usb_otg`. كل ذلك بقياسات بناء سحابي
   ثابتة فقط؛ لم يُثبت إقلاع أي صورة على العتاد بعد.
+
+## متابعة 2026-12-17: مكمّل BootControl HAL ومؤشر أمان التفليش
+
+* **مكمّل AOSP BootControl HAL**: منصات AOSP16/17 تحمل فقط `fstab.mt6899`
+  ووحدات النواة، بينما `init.recovery.mt6899.rc` يشغّل
+  `/system/bin/hw/android.hardware.boot-service.mtk_recovery` مبكرًا قبل فك
+  تشفير `/data`. أُضيف الملف التنفيذي و`libmtk_bsg.so` في
+  `prebuilt/boot-hal/` مع نسخهما عبر `device.mk` إلى `recovery/root`؛
+  البايتات مطابقة في منصات HyperOS OS3/OS4 Global وCN، وlibs إطار AIDL
+  يبنيها OrangeFox نفسه. لا تُخلط منصات HyperOS مع AOSP.
+* **فاحص الأمان داخل OrangeFox**: `rodin-safety-check` يفحص البيئة (الجهاز
+  rodin، المنصة mt6899، عدم فرض حذف مفاتيح metadata، الشريحة النشطة، Boot HAL
+  واللمس والاهتزاز ومساحة `/cache`) والملف المختار (الاسم، الحجم، وسم
+  الملف الشخصي، AVB footer، وبصمة SHA-256 المجاورة إن وُجدت، وسلامة ZIP).
+  يعرض نتيجة `SAFE`/`WARNING`/`UNSAFE` كتنبيه Toaster في صفحتي تأكيد ZIP
+  والصور، ويسجلها في `/tmp/recovery.log` و`/sdcard/Fox/logs/rodin-safety.log`،
+  ويمنع `TWinstall_zip`/`flashimage` عند `UNSAFE`. تُشغَّل النسخة الأساسية
+  أيضًا ضمن تشخيص الإقلاع المتأخر.
+* **مساعد Windows**: `tools/windows/rodin-flash-safety.bat` مع
+  `rodin-flash-safety.ps1` بجواره؛ اسحب عليه صورة `OrangeFox-rodin-*.img`
+  أو ملف ZIP أو مجلد سجلات يحتوي `rodin-safety.log`/`recovery.log`. يطبع
+  `SAFE`/`WARNING`/`UNSAFE` مع الأسباب. يُنشران كأصلي Release مستقلين
+  ويُرفقان بتشخيصات CI.
+* **حدود الصدق**: `SAFE` تعني نجاح الفحوص الآلية فقط، وليست ضمانًا حرفيًا
+  بنسبة 100%. لا يستطيع الفاحص إثبات توافق ROM/النواة/الفيرموير المثبت أو
+  سلامة الإقلاع الفعلي؛ طابق الإصدار والمنطقة والشريحة واحتفظ بصورة رجوع.
+  كل ما سبق مختبر ثابتًا/محليًا فقط ولم يُثبت على العتاد بعد.

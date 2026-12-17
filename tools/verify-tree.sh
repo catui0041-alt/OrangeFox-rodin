@@ -72,6 +72,12 @@ required=(
     "device/xiaomi/rodin/prebuilt/README.md"
     "device/xiaomi/rodin/prebuilt/haptics/firmware/aw8697_haptic.bin"
     "device/xiaomi/rodin/prebuilt/haptics/README.md"
+    "device/xiaomi/rodin/prebuilt/boot-hal/system/bin/hw/android.hardware.boot-service.mtk_recovery"
+    "device/xiaomi/rodin/prebuilt/boot-hal/system/lib64/libmtk_bsg.so"
+    "device/xiaomi/rodin/prebuilt/boot-hal/README.md"
+    "device/xiaomi/rodin/recovery/root/system/bin/rodin-safety-check"
+    "tools/windows/rodin-flash-safety.bat"
+    "tools/windows/rodin-flash-safety.ps1"
     "device/xiaomi/rodin/tools/patch-orangefox-recovery.py"
     "tools/setup-swap.sh"
     ".github/workflows/orangefox-build.yml"
@@ -734,6 +740,82 @@ if grep -qF 'sih_haptic_688X/0-006b/activate' "${DEVICE_DIR}/tools/patch-orangef
     pass "the workflow applies the recovery-tree patcher for SIH haptics, legacy ar settings and full-/cache log fallback"
 else
     fail "the recovery source patcher or its workflow step is missing"
+fi
+
+note "AOSP boot HAL supplement"
+if grep -qF 'prebuilt/boot-hal/system/bin/hw/android.hardware.boot-service.mtk_recovery:recovery/root/system/bin/hw/android.hardware.boot-service.mtk_recovery' "${DEVICE_DIR}/device.mk" &&
+   grep -qF 'prebuilt/boot-hal/system/lib64/libmtk_bsg.so:recovery/root/system/lib64/libmtk_bsg.so' "${DEVICE_DIR}/device.mk" &&
+   grep -qF 'service rodin_boot_hal /system/bin/hw/android.hardware.boot-service.mtk_recovery' "${DEVICE_DIR}/recovery/root/init.recovery.mt6899.rc" &&
+   python3 - "${DEVICE_DIR}/prebuilt/boot-hal" <<'CHECKBOOTHAL'
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+expected = {
+    "system/bin/hw/android.hardware.boot-service.mtk_recovery":
+        "7849dab766646269b3860aba028552b16c88cd52ba7b4d3f1d8a10726229c78c",
+    "system/lib64/libmtk_bsg.so":
+        "820b7868ecb06a600427a8618ef8a7414e2020fe31757dc46ed02eef53da7a6e",
+}
+for rel, want in expected.items():
+    got = hashlib.sha256((root / rel).read_bytes()).hexdigest()
+    assert got == want, (rel, got)
+CHECKBOOTHAL
+then
+    pass "the MediaTek BootControl HAL + libmtk_bsg supplement missing AOSP platform ramdisks and are pinned in device.mk"
+else
+    fail "the AOSP boot HAL supplement is missing, wrong-hash or not copied into recovery/root"
+fi
+
+note "pre-flash safety checker and Windows log helper"
+safety_script="${DEVICE_DIR}/recovery/root/system/bin/rodin-safety-check"
+safety_bat="${REPO_DIR}/tools/windows/rodin-flash-safety.bat"
+safety_ps1="${REPO_DIR}/tools/windows/rodin-flash-safety.ps1"
+if grep -qF 'prebuilt/boot-hal/system/bin/hw/android.hardware.boot-service.mtk_recovery:recovery/root/system/bin/hw/android.hardware.boot-service.mtk_recovery' "${DEVICE_DIR}/device.mk" &&
+   grep -qF '$(DEVICE_PATH)/recovery/root/system/bin/rodin-safety-check:recovery/root/system/bin/rodin-safety-check' "${DEVICE_DIR}/device.mk"; then
+    pass "device.mk installs the safety checker into the recovery ramdisk"
+else
+    fail "device.mk does not install the safety checker into the recovery ramdisk"
+fi
+if sh -n "${safety_script}" 2>/dev/null &&
+   grep -qF 'RODIN-SAFETY:' "${safety_script}" &&
+   grep -qF 'SAFE: automated checks passed; not a 100% guarantee' "${safety_script}" &&
+   grep -qF 'UNSAFE: ' "${safety_script}" &&
+   grep -qF 'rodin-safety-check base' "${DEVICE_DIR}/recovery/root/system/bin/load-touch-modules.sh"; then
+    pass "the recovery safety checker parses, reports honest SAFE/WARNING/UNSAFE verdicts and runs at late-diagnostic startup"
+else
+    fail "the recovery safety checker is missing, unparsable or not wired into late diagnostics"
+fi
+if grep -qF 'def patch_safety_ui' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'ADD_ACTION(rodinsafety);' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'Rodin_Twinstall_Safety(path, safety_verdict)' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'function=\"rodinsafety\"' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'patch_safety_ui(root)' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py"; then
+    pass "the source patcher wires the OrangeFox safety toast, confirmation-page checks and pre-install guard"
+else
+    fail "the source patcher is missing the safety UI or pre-install guard patches"
+fi
+if [[ -f "${safety_bat}" && -f "${safety_ps1}" ]] &&
+   grep -qF 'rodin-flash-safety.ps1' "${safety_bat}" &&
+   grep -qF 'SAFE: automated checks passed; not a 100% guarantee' "${safety_ps1}" &&
+   grep -qF 'RODIN-SAFETY' "${safety_ps1}" &&
+   python3 - "${safety_ps1}" <<'CHECKPS1'
+import sys
+src = open(sys.argv[1], encoding="ascii").read()
+assert "function Show-Verdict" in src
+assert "UNSAFE" in src and "WARNING" in src and "SAFE" in src
+CHECKPS1
+then
+    pass "the Windows .bat/.ps1 helper exists, parses as ASCII and reports the same honest verdicts"
+else
+    fail "the Windows .bat/.ps1 safety helper is missing or incomplete"
+fi
+if grep -qF 'rodin-flash-safety.bat' "${ofox_workflow}" &&
+   grep -qF 'rodin-flash-safety.ps1' "${ofox_workflow}" &&
+   grep -qF 'pre-flash safety report is shown in OrangeFox' "${ofox_workflow}" &&
+   grep -qF 'rodin-flash-safety.bat' "${ofox_workflow}" &&
+   ! grep -qE 'zip .*OrangeFox|OrangeFox.*\.zip' "${ofox_workflow}"; then
+    pass "the workflow publishes the .bat/.ps1 helper with individual image assets and documents the safety check (no image ZIP)"
+else
+    fail "the workflow does not publish or document the Windows safety helper correctly"
 fi
 
 note "AVB footer room"

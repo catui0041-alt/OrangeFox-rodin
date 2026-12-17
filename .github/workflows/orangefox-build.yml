@@ -587,6 +587,9 @@ jobs:
           install -d "$GITHUB_WORKSPACE/artifacts"
           cp -f "$FOX_TOP/out/target/product/rodin"/OrangeFox-rodin-*.img* \
             "$GITHUB_WORKSPACE/artifacts/"
+          cp -f "$GITHUB_WORKSPACE/device-tree/tools/windows/rodin-flash-safety.bat" \
+                "$GITHUB_WORKSPACE/device-tree/tools/windows/rodin-flash-safety.ps1" \
+                "$GITHUB_WORKSPACE/artifacts/"
           for f in \
             RODIN-ORANGEFOX-SHA256SUMS.txt \
             RODIN-ORANGEFOX-OUTPUTS.tsv \
@@ -626,6 +629,11 @@ jobs:
             echo "and agree one test first."
             echo "This is an unofficial OrangeFox build for the POCO X7 Pro / Redmi Turbo 4."
             echo "Images are published as separate release assets, never as one bundled archive."
+            echo "Download only the single image matching your installed OS/region."
+            echo "A pre-flash safety report is shown in OrangeFox (the rodinsafety action) and"
+            echo "logged to /sdcard/Fox/logs/rodin-safety.log; run rodin-flash-safety.bat on"
+            echo "Windows and drag the downloaded image or a recovery log folder onto it."
+            echo "The report shows SAFE/WARNING/UNSAFE and is NOT a literal 100% guarantee."
           } > "$GITHUB_WORKSPACE/artifacts/build-info.md"
 
       - name: Publish individual release assets (no archive)
@@ -680,7 +688,9 @@ jobs:
           for name in ("RODIN-ORANGEFOX-SHA256SUMS.txt",
                        "RODIN-ORANGEFOX-OUTPUTS.tsv",
                        "RODIN-ORANGEFOX-BUILD.md",
-                       "build-info.md"):
+                       "build-info.md",
+                       "rodin-flash-safety.bat",
+                       "rodin-flash-safety.ps1"):
               files.append(artifacts / name)
           if not any(p.suffix == ".img" for p in files):
               raise SystemExit("no image files found for the release")
@@ -724,6 +734,8 @@ jobs:
           path: |
             orangefox-build.log
             OrangeFox/out/logs
+            device-tree/tools/windows/rodin-flash-safety.bat
+            device-tree/tools/windows/rodin-flash-safety.ps1
           if-no-files-found: warn
           retention-days: 14
 

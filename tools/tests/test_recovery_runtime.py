@@ -1,5 +1,6 @@
 """Regression tests for stock-init/PBRP library separation; no Android build."""
 
+import hashlib
 import importlib.util
 from contextlib import redirect_stderr, redirect_stdout
 import io
@@ -711,6 +712,86 @@ class SafetyTests(unittest.TestCase):
         self.assertIn("PLATFORM_SECURITY_PATCH := 2099-12-31", board)
         blobs = (TOOLS.parent / "proprietary/vendor-blobs.mk").read_text()
         self.assertIn("odm/firmware/rodin_fts_thp_config.ini:recovery/root/system/etc/rodin-touch/rodin_fts_thp_config.ini", blobs)
+
+    def test_rodin_safety_checker_reports_honest_verdicts(self):
+        script = TOOLS.parent / "recovery/root/system/bin/rodin-safety-check"
+        with tempfile.TemporaryDirectory() as td_name:
+            td = Path(td_name)
+            props = {
+                "ro.product.device": "rodin",
+                "ro.board.platform": "mt6899",
+                "ro.crypto.metadata_init_delete_all_keys.enabled": "false",
+                "ro.boot.slot_suffix": "_a",
+                "init.svc.rodin_boot_hal": "running",
+                "vendor.rodin.touch.ready": "1",
+                "vendor.rodin.haptics.ready": "1",
+                "vendor.rodin.modules.ready": "1",
+                "ro.boot.flash.locked": "0",
+                "ro.boot.verifiedbootstate": "orange",
+                "ro.build.fingerprint": "Xiaomi/rodin/rodin:16/test",
+                "ro.build.version.release": "16",
+            }
+            fake = td / "getprop"
+            lines = ["#!/bin/sh", "case \"$1\" in"]
+            for key, value in props.items():
+                lines.append(f"  {key}) echo '{value}' ;;")
+            lines.append("  *) echo '' ;;")
+            lines.append("esac")
+            fake.write_text("\n".join(lines) + "\n")
+            fake.chmod(0o755)
+            tmp = td / "tmp"
+            tmp.mkdir()
+            logs = td / "logs" / "logs"
+            env = os.environ.copy()
+            env.update({
+                "RODIN_SAFETY_TMP": str(tmp),
+                "RODIN_SAFETY_LOG_DIR": str(logs),
+                "RODIN_SAFETY_RECOVERY_LOG": str(td / "recovery.log"),
+                "RODIN_SAFETY_GETPROP": str(fake),
+                "RODIN_SAFETY_CACHE_DIR": str(td),
+            })
+            base = subprocess.run(["sh", str(script), "base"], env=env,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(base.returncode, 0, base.stderr)
+            verdict_file = tmp / "rodin-safety-verdict.txt"
+            self.assertTrue(verdict_file.read_text().startswith(
+                "SAFE: automated checks passed; not a 100% guarantee"))
+            report = (tmp / "rodin-safety.txt").read_text()
+            self.assertIn("[OK] device is rodin", report)
+            self.assertIn("not a 100% guarantee", report)
+            self.assertIn("RODIN-SAFETY: SAFE", (td / "recovery.log").read_text())
+            self.assertTrue((logs / "rodin-safety.log").exists())
+
+            image = td / "OrangeFox-rodin-HyperOS3-Global-AVB-DISABLED.img"
+            with open(image, "wb") as handle:
+                handle.truncate(67108864)
+            digest = hashlib.sha256()
+            chunk = bytes(1024 * 1024)
+            for _ in range(64):
+                digest.update(chunk)
+            sidecar = td / (image.name + ".sha256")
+            sidecar.write_text(f"{digest.hexdigest()}  {image.name}\n")
+            ok = subprocess.run(["sh", str(script), "check", str(image)], env=env,
+                                capture_output=True, text=True, timeout=60)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertTrue(verdict_file.read_text().startswith("SAFE:"))
+            self.assertIn("[OK] known profile tag: HyperOS3-Global",
+                          (tmp / "rodin-safety.txt").read_text())
+
+            sidecar.write_text("0" * 64 + f"  {image.name}\n")
+            bad = subprocess.run(["sh", str(script), "check", str(image)], env=env,
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(bad.returncode, 2, bad.stderr)
+            self.assertTrue(verdict_file.read_text().startswith("UNSAFE:"))
+            self.assertIn("SHA-256 mismatch", (tmp / "rodin-safety.txt").read_text())
+
+            fake.write_text(fake.read_text().replace(
+                "ro.crypto.metadata_init_delete_all_keys.enabled) echo 'false' ;;",
+                "ro.crypto.metadata_init_delete_all_keys.enabled) echo 'true' ;;"))
+            blocked = subprocess.run(["sh", str(script), "base"], env=env,
+                                     capture_output=True, text=True, timeout=30)
+            self.assertEqual(blocked.returncode, 2, blocked.stderr)
+            self.assertIn("ro.crypto.metadata_init_delete_all_keys.enabled=true", (tmp / "rodin-safety.txt").read_text())
 
     def test_tree_verifier_does_not_claim_revision_difference_proves_rejection(self):
         verifier = (TOOLS.parents[3] / "tools/verify-tree.sh").read_text()

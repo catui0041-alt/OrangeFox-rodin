@@ -121,6 +121,22 @@ endif
 PRODUCT_COPY_FILES += \
     $(DEVICE_PATH)/prebuilt/haptics/firmware/aw8697_haptic.bin:recovery/root/vendor/firmware/aw8697_haptic.bin
 
+# MediaTek AIDL BootControl HAL binary and its libmtk_bsg dependency.
+# The stock HyperOS platform ramdisks already carry byte-identical copies; the
+# AOSP16/17 platform ramdisks carry only fstab + modules, so the merged recovery
+# root must provide them for init.recovery.mt6899.rc's rodin_boot_hal service.
+# The stock AOSP platform has no boot-service binary or libraries, and the
+# OrangeFox build only installs its own AIDL boot framework libs, not these two
+# MediaTek files. Provenance and hashes: prebuilt/boot-hal/README.md.
+PRODUCT_COPY_FILES += \
+    $(DEVICE_PATH)/prebuilt/boot-hal/system/bin/hw/android.hardware.boot-service.mtk_recovery:recovery/root/system/bin/hw/android.hardware.boot-service.mtk_recovery \
+    $(DEVICE_PATH)/prebuilt/boot-hal/system/lib64/libmtk_bsg.so:recovery/root/system/lib64/libmtk_bsg.so
+
+# Pre-flash safety checker: used by the OrangeFox install/image confirmation
+# UI, by the central installer hook before flashing, and by late diagnostics.
+PRODUCT_COPY_FILES += \
+    $(DEVICE_PATH)/recovery/root/system/bin/rodin-safety-check:recovery/root/system/bin/rodin-safety-check
+
 # ----------------------------------------------------- vendor blobs (TEE/FBE)
 # The blob list lives in proprietary/vendor-blobs.mk and is only included when
 # the files are actually present, so an incomplete tree still configures.

@@ -1,0 +1,301 @@
+#!/system/bin/sh
+#
+# rodin-safety-check - honest pre-flash safety report for Poco X7 Pro (rodin).
+#
+# It checks the recovery environment and, optionally, the file the user is
+# about to flash. It cannot prove that a ROM, kernel or firmware is compatible
+# with the installed system, and it is not a literal 100% guarantee. It only
+# reports whether the automated checks passed.
+#
+# Modes:
+#   base          environment checks only (used at recovery startup)
+#   check <path>  environment checks plus checks for the selected file
+#
+# Exit codes: 0 SAFE, 1 WARNING, 2 UNSAFE. The same verdict is written to
+# /tmp/rodin-safety-verdict.txt and appended to /tmp/recovery.log.
+#
+# Test overrides:
+#   RODIN_SAFETY_TMP, RODIN_SAFETY_LOG_DIR, RODIN_SAFETY_RECOVERY_LOG,
+#   RODIN_SAFETY_CACHE_DIR, RODIN_SAFETY_GETPROP
+
+MODE="${1:-base}"
+TARGET="${2:-}"
+TMP_DIR="${RODIN_SAFETY_TMP:-/tmp}"
+REPORT="${TMP_DIR}/rodin-safety.txt"
+VERDICT_FILE="${TMP_DIR}/rodin-safety-verdict.txt"
+RECOVERY_LOG="${RODIN_SAFETY_RECOVERY_LOG:-/tmp/recovery.log}"
+SD_LOG_DIR="${RODIN_SAFETY_LOG_DIR:-/sdcard/Fox/logs}"
+CACHE_DIR="${RODIN_SAFETY_CACHE_DIR:-/cache}"
+GETPROP="${RODIN_SAFETY_GETPROP:-getprop}"
+
+UNSAFE_COUNT=0
+WARN_COUNT=0
+
+mkdir -p "${TMP_DIR}" 2>/dev/null || true
+: > "${REPORT}"
+
+report_line() {
+    printf '%s\n' "$1" >> "${REPORT}"
+}
+
+ok() {
+    report_line "[OK] $1"
+}
+
+warn() {
+    WARN_COUNT=$((WARN_COUNT + 1))
+    report_line "[WARN] $1"
+}
+
+bad() {
+    UNSAFE_COUNT=$((UNSAFE_COUNT + 1))
+    report_line "[UNSAFE] $1"
+}
+
+info() {
+    report_line "[INFO] $1"
+}
+
+prop() {
+    "${GETPROP}" "$1" 2>/dev/null | head -n 1
+}
+
+check_base() {
+    device="$(prop ro.product.device)"
+    platform="$(prop ro.board.platform)"
+    keys="$(prop ro.crypto.metadata_init_delete_all_keys.enabled)"
+    slot="$(prop ro.boot.slot_suffix)"
+    boot_hal="$(prop init.svc.rodin_boot_hal)"
+    touch_ready="$(prop vendor.rodin.touch.ready)"
+    haptics_ready="$(prop vendor.rodin.haptics.ready)"
+    modules_ready="$(prop vendor.rodin.modules.ready)"
+    locked="$(prop ro.boot.flash.locked)"
+    verified="$(prop ro.boot.verifiedbootstate)"
+    fingerprint="$(prop ro.build.fingerprint)"
+    release="$(prop ro.build.version.release)"
+
+    info "mode=${MODE} target=${TARGET:-<none>}"
+    info "device=${device:-unset} platform=${platform:-unset} slot=${slot:-unset}"
+    info "fingerprint=${fingerprint:-unset} android=${release:-unset}"
+    info "verifiedbootstate=${verified:-unset} flash.locked=${locked:-unset}"
+
+    if [ "${device}" = "rodin" ]; then
+        ok "device is rodin"
+    elif [ -z "${device}" ]; then
+        bad "ro.product.device is empty; cannot prove this is a rodin recovery"
+    else
+        bad "ro.product.device is '${device}', expected 'rodin'"
+    fi
+
+    case "${platform}" in
+        mt6899*|MT6899*) ok "platform is ${platform}" ;;
+        "") bad "ro.board.platform is empty; cannot prove MT6899" ;;
+        *) bad "ro.board.platform is '${platform}', expected mt6899" ;;
+    esac
+
+    case "${keys}" in
+        ""|0|false|no|disabled) ok "metadata key deletion is not force-enabled (${keys:-unset})" ;;
+        *) bad "ro.crypto.metadata_init_delete_all_keys.enabled=${keys}; refusing to recommend flashing" ;;
+    esac
+
+    case "${slot}" in
+        _a|_b) ok "active slot suffix is ${slot}" ;;
+        *) warn "active slot suffix is '${slot:-unset}'; A/B target slot could not be confirmed" ;;
+    esac
+
+    if [ "${boot_hal}" = "running" ]; then
+        ok "MediaTek boot HAL service is running"
+    else
+        warn "boot HAL service state is '${boot_hal:-unset}'; A/B boot-control checks may be unavailable"
+    fi
+
+    case "${locked}" in
+        0|"") [ -z "${locked}" ] && info "bootloader lock state is unavailable" || ok "bootloader is unlocked" ;;
+        1) warn "bootloader reports locked; unsigned custom images may be rejected" ;;
+        *) info "bootloader lock state is '${locked}'" ;;
+    esac
+
+    case "${touch_ready}" in 1) ok "touch is ready" ;; *) warn "touch is not marked ready (${touch_ready:-unset})" ;; esac
+    case "${haptics_ready}" in 1) ok "haptics is ready" ;; *) warn "haptics is not marked ready (${haptics_ready:-unset})" ;; esac
+    case "${modules_ready}" in 1) ok "recovery modules are ready" ;; *) warn "recovery modules are not marked ready (${modules_ready:-unset})" ;; esac
+
+    if [ -d "${CACHE_DIR}" ]; then
+        avail="$(df -k "${CACHE_DIR}" 2>/dev/null | awk 'NR==2 {print $4}' | tr -d ' ')"
+        case "${avail}" in
+            ''|*[!0-9]*) warn "could not read free space on /cache" ;;
+            *)
+                if [ "${avail}" -lt 8192 ]; then
+                    warn "/cache has only ${avail} KiB free; recovery logs will fall back to /data"
+                else
+                    ok "/cache has ${avail} KiB free"
+                fi
+                ;;
+        esac
+    else
+        warn "/cache is not mounted; recovery log fallback may be needed"
+    fi
+
+    info "This report cannot prove ROM/kernel/firmware compatibility. Match the file to the installed OS, region and slot; keep a working backup."
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" 2>/dev/null | awk '{print $1}'
+    elif command -v busybox >/dev/null 2>&1; then
+        busybox sha256sum "$1" 2>/dev/null | awk '{print $1}'
+    else
+        return 1
+    fi
+}
+
+check_sidecar() {
+    sidecar="${TARGET}.sha256"
+    size="$1"
+    if [ ! -f "${sidecar}" ]; then
+        warn "no adjacent .sha256 checksum; the download was not verified"
+        return
+    fi
+    if [ "${size}" -gt 268435456 ]; then
+        warn "file is larger than 256 MiB; skipped the sidecar checksum to avoid a long block"
+        return
+    fi
+    expected="$(awk 'NR==1 {print $1}' "${sidecar}" 2>/dev/null | tr 'A-F' 'a-f')"
+    case "${expected}" in
+        [0-9a-fA-F][0-9a-fA-F]*) ;;
+        *) bad "the adjacent .sha256 file has no readable SHA-256 value" ; return ;;
+    esac
+    actual="$(sha256_of "${TARGET}")"
+    if [ -z "${actual}" ]; then
+        warn "sha256sum is unavailable; could not verify the sidecar checksum"
+    elif [ "${actual}" = "${expected}" ]; then
+        ok "SHA-256 matches ${sidecar}"
+    else
+        bad "SHA-256 mismatch: file=${actual} sidecar=${expected}"
+    fi
+}
+
+check_target() {
+    if [ -z "${TARGET}" ]; then
+        bad "no target file was supplied to the check"
+        return
+    fi
+    case "${TARGET}" in
+        /*) ;;
+        *) bad "target path is not absolute: ${TARGET}" ; return ;;
+    esac
+    if [ ! -e "${TARGET}" ]; then
+        bad "target file does not exist: ${TARGET}"
+        return
+    fi
+    if [ ! -f "${TARGET}" ]; then
+        bad "target is not a regular file: ${TARGET}"
+        return
+    fi
+    if [ ! -r "${TARGET}" ]; then
+        bad "target is not readable: ${TARGET}"
+        return
+    fi
+    base="$(basename "${TARGET}")"
+    lower="$(printf '%s' "${base}" | tr 'A-Z' 'a-z')"
+    case "${lower}" in
+        *rodin*) ok "filename contains rodin" ;;
+        *) warn "filename does not contain 'rodin'; verify it is for this device" ;;
+    esac
+    size="$(stat -c %s "${TARGET}" 2>/dev/null || wc -c < "${TARGET}" 2>/dev/null | tr -d ' ')"
+    case "${size}" in
+        ''|*[!0-9]*) bad "could not read the target size" ; return ;;
+    esac
+    info "target=${TARGET} size=${size}"
+
+    case "${lower}" in
+        *.img)
+            case "${base}" in
+                OrangeFox-rodin-*)
+                    if [ "${size}" -eq 67108864 ]; then
+                        ok "OrangeFox image size is 67108864 bytes"
+                    else
+                        bad "OrangeFox image size is ${size}, expected 67108864"
+                    fi
+                    tag="$(printf '%s' "${base}" | sed -n 's/^OrangeFox-rodin-\(.*\)-AVB-.*\.img$/\1/p')"
+                    case "${tag}" in
+                        HyperOS3-Global|HyperOS3-CN|HyperOS4-Global|HyperOS4-CN|AOSP16|AOSP17)
+                            ok "known profile tag: ${tag}" ;;
+                        *) warn "unknown profile tag '${tag:-none}'; verify the target ROM/OS" ;;
+                    esac
+                    expected_footer=0
+                    case "${base}" in
+                        *-AVB-ENABLED.img) expected_footer=1 ;;
+                        *-AVB-DISABLED.img) expected_footer=0 ;;
+                        *) warn "filename does not declare AVB-ENABLED or AVB-DISABLED" ;;
+                    esac
+                    magic="$(tail -c 64 "${TARGET}" 2>/dev/null | dd bs=1 count=4 2>/dev/null)"
+                    if [ "${expected_footer}" -eq 1 ] && [ "${magic}" != "AVBf" ]; then
+                        bad "filename says AVB-ENABLED but the AVB footer magic is missing"
+                    elif [ "${expected_footer}" -eq 0 ] && [ "${magic}" = "AVBf" ]; then
+                        bad "filename says AVB-DISABLED but an AVB footer is present"
+                    else
+                        ok "AVB footer state matches the filename"
+                    fi
+                    ;;
+                *)
+                    warn "image filename is not an OrangeFox-rodin-*.img; it was not validated as a rodin build"
+                    ;;
+            esac
+            check_sidecar "${size}"
+            ;;
+        *.zip)
+            if command -v unzip >/dev/null 2>&1; then
+                if unzip -l "${TARGET}" >/dev/null 2>&1; then
+                    ok "zip archive listing is readable"
+                    entries="$(unzip -l "${TARGET}" 2>/dev/null)"
+                    if printf '%s\n' "${entries}" | grep -q 'payload_properties.txt'; then
+                        warn "A/B OTA payload zip: it must match the exact installed build and slot"
+                    elif printf '%s\n' "${entries}" | grep -q 'META-INF/com/google/android/update-binary'; then
+                        ok "zip contains an update-binary installer"
+                    else
+                        warn "zip type is unknown (no update-binary or payload_properties.txt)"
+                    fi
+                else
+                    bad "zip archive is corrupt or unreadable"
+                fi
+            else
+                warn "unzip is unavailable; the zip structure was not inspected"
+            fi
+            check_sidecar "${size}"
+            ;;
+        *)
+            warn "target extension is not .img or .zip; only generic checks were applied"
+            ;;
+    esac
+}
+
+check_base
+if [ "${MODE}" = "check" ]; then
+    check_target
+elif [ "${MODE}" != "base" ]; then
+    bad "unknown mode '${MODE}' (use base or check <path>)"
+fi
+
+report_line "--- summary ---"
+report_line "unsafe=${UNSAFE_COUNT} warnings=${WARN_COUNT}"
+
+if [ "${UNSAFE_COUNT}" -gt 0 ]; then
+    VERDICT="UNSAFE: ${UNSAFE_COUNT} blocking issue(s), ${WARN_COUNT} warning(s); do not flash until resolved"
+    RC=2
+elif [ "${WARN_COUNT}" -gt 0 ]; then
+    VERDICT="WARNING: ${WARN_COUNT} warning(s), 0 blocking issues; review the report before flashing (not a 100% guarantee)"
+    RC=1
+else
+    VERDICT="SAFE: automated checks passed; not a 100% guarantee"
+    RC=0
+fi
+
+report_line "${VERDICT}"
+printf '%s\n' "${VERDICT}" > "${VERDICT_FILE}" 2>/dev/null || true
+printf 'RODIN-SAFETY: %s\n' "${VERDICT}" >> "${RECOVERY_LOG}" 2>/dev/null || true
+
+if mkdir -p "${SD_LOG_DIR}" 2>/dev/null; then
+    cp -f "${REPORT}" "${SD_LOG_DIR}/rodin-safety.log" 2>/dev/null || true
+fi
+
+exit "${RC}"

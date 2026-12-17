@@ -16,6 +16,9 @@ the recovery image is built, so the pinned commits themselves never change:
   Copy_Log's pipe/open/wait handling.
 * theme branding: install the maintainer photo (nader) as the About
   maintainer_img and as the portrait splash background (Splash/user.png).
+* safety UI and installer guard: add the rodinsafety GUI action, show its
+  verdict on the ZIP/image confirmation pages, and block UNSAFE targets in
+  TWinstall_zip/flashimage before any flash starts.
 
 Usage: python3 patch-orangefox-recovery.py <OrangeFox source root>
 """
@@ -341,6 +344,269 @@ def install_branding(source_root: Path) -> None:
             dst.write_bytes(src.read_bytes())
 
 
+
+def patch_safety_ui(source_root: Path) -> None:
+    """Add the rodin pre-flash safety action and installer guard."""
+    objects = source_root / "bootable/recovery/gui/objects.hpp"
+    text = objects.read_text()
+    if "int rodinsafety(std::string arg);" not in text:
+        old = "\tint toast(std::string arg);\n"
+        new = old + "\tint rodinsafety(std::string arg);\n"
+        text = replace_once(text, old, new, "objects.hpp rodinsafety declaration")
+    require("int rodinsafety(std::string arg);" in text, "objects.hpp missing rodinsafety declaration")
+    objects.write_text(text)
+
+    action = source_root / "bootable/recovery/gui/action.cpp"
+    text = action.read_text()
+    helper_anchor = "GUIAction::GUIAction(xml_node <> *node):GUIObject(node)\n{\n"
+    if "Rodin_Safety_Verdict" not in text:
+        helper = (
+            "static std::string Rodin_Safety_Quote(const std::string& value) {\n"
+            "    std::string quoted;\n"
+            "    for (size_t i = 0; i < value.size(); ++i) {\n"
+            "        char c = value[i];\n"
+            "        if (c == '\\'')\n"
+            "            quoted += \"'\\\\''\";\n"
+            "        else\n"
+            "            quoted += c;\n"
+            "    }\n"
+            "    return quoted;\n"
+            "}\n"
+            "\n"
+            "static std::string Rodin_Safety_Verdict(const std::string& path) {\n"
+            "    if (path.empty())\n"
+            "        return \"WARNING: no target selected for the safety check\";\n"
+            "    if (!TWFunc::Path_Exists(\"/system/bin/rodin-safety-check\"))\n"
+            "        return \"WARNING: rodin-safety-check is missing from this build\";\n"
+            "    std::string cmd = \"/system/bin/rodin-safety-check check '\" + Rodin_Safety_Quote(path) + \"'\";\n"
+            "    TWFunc::Exec_Cmd(cmd, false);\n"
+            "    std::ifstream ifs(\"/tmp/rodin-safety-verdict.txt\");\n"
+            "    if (!ifs.is_open())\n"
+            "        return \"WARNING: safety checker produced no verdict\";\n"
+            "    std::string verdict;\n"
+            "    std::getline(ifs, verdict);\n"
+            "    while (!verdict.empty() && (verdict.back() == '\\r' || verdict.back() == '\\n'))\n"
+            "        verdict.pop_back();\n"
+            "    if (verdict.empty())\n"
+            "        return \"WARNING: safety checker produced no verdict\";\n"
+            "    return verdict;\n"
+            "}\n"
+            "\n"
+        )
+        text = replace_once(text, helper_anchor, helper + helper_anchor, "action.cpp safety helper")
+
+    ctor_old = "      ADD_ACTION(toast);\n"
+    ctor_new = ctor_old + "      ADD_ACTION(rodinsafety);\n"
+    if "ADD_ACTION(rodinsafety);" not in text:
+        text = replace_once(text, ctor_old, ctor_new, "action.cpp rodinsafety registration")
+
+    toast_old = (
+        "int GUIAction::toast(std::string arg)\n"
+        "{\n"
+        "  // arg is already var/string-expanded by the dispatcher. ~3s at ~30fps.\n"
+        "  gui_toast(arg, 90);\n"
+        "  return 0;\n"
+        "}\n"
+    )
+    toast_new = toast_old + (
+        "\n"
+        "int GUIAction::rodinsafety(std::string arg)\n"
+        "{\n"
+        "  std::string path = arg;\n"
+        "  if (path.empty())\n"
+        "    DataManager::GetValue(\"tw_filename\", path);\n"
+        "  std::string verdict = Rodin_Safety_Verdict(path);\n"
+        "  DataManager::SetValue(\"rodin_safety_verdict\", verdict);\n"
+        "  LOGINFO(\"RODIN-SAFETY: %s\\n\", verdict.c_str());\n"
+        "  std::string prefix = \"[warning] \";\n"
+        "  if (verdict.compare(0, 4, \"SAFE\") == 0)\n"
+        "    prefix = \"[success] \";\n"
+        "  else if (verdict.compare(0, 6, \"UNSAFE\") == 0)\n"
+        "    prefix = \"[error] \";\n"
+        "  gui_toast(prefix + verdict, 150);\n"
+        "  return 0;\n"
+        "}\n"
+    )
+    if "GUIAction::rodinsafety(" not in text:
+        text = replace_once(text, toast_old, toast_new, "action.cpp rodinsafety implementation")
+
+    flashimage_old = (
+        "int GUIAction::flashimage(std::string arg __unused)\n"
+        "{\n"
+        "  int op_status = 0;\n"
+        "  bool flag = true;\n"
+        "\n"
+        "  operation_start(\"Flash Image\");\n"
+        "  string path, filename;\n"
+        "  DataManager::GetValue(\"tw_zip_location\", path);\n"
+        "  DataManager::GetValue(\"tw_file\", filename);\n"
+    )
+    flashimage_new = (
+        "int GUIAction::flashimage(std::string arg __unused)\n"
+        "{\n"
+        "  int op_status = 0;\n"
+        "  bool flag = true;\n"
+        "\n"
+        "  string path, filename;\n"
+        "  DataManager::GetValue(\"tw_zip_location\", path);\n"
+        "  DataManager::GetValue(\"tw_file\", filename);\n"
+        "  if (!path.empty() && !filename.empty())\n"
+        "    {\n"
+        "      std::string target = path;\n"
+        "      if (target[target.size() - 1] != '/')\n"
+        "        target += \"/\";\n"
+        "      target += filename;\n"
+        "      if (TWFunc::Path_Exists(target))\n"
+        "        {\n"
+        "          std::string verdict = Rodin_Safety_Verdict(target);\n"
+        "          DataManager::SetValue(\"rodin_safety_verdict\", verdict);\n"
+        "          LOGINFO(\"RODIN-SAFETY: %s\\n\", verdict.c_str());\n"
+        "          if (verdict.compare(0, 6, \"UNSAFE\") == 0)\n"
+        "            {\n"
+        "              gui_toast(\"[error] \" + verdict, 180);\n"
+        "              return 0;\n"
+        "            }\n"
+        "          if (verdict.compare(0, 7, \"WARNING\") == 0)\n"
+        "            gui_toast(\"[warning] \" + verdict, 150);\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "  operation_start(\"Flash Image\");\n"
+    )
+    if "Rodin_Safety_Verdict(target)" not in text:
+        text = replace_once(text, flashimage_old, flashimage_new, "action.cpp flashimage guard")
+
+    require("GUIAction::rodinsafety(" in text, "action.cpp missing rodinsafety implementation")
+    require("Rodin_Safety_Verdict(target)" in text, "action.cpp missing flashimage guard")
+    action.write_text(text)
+
+    install = source_root / "bootable/recovery/twrpinstall/twinstall.cpp"
+    text = install.read_text()
+    tw_helper_anchor = "int TWinstall_zip(const char *path, int *wipe_cache, bool check_for_digest)\n{\n"
+    if "Rodin_Twinstall_Safety" not in text:
+        helper = (
+            "static std::string Rodin_Twinstall_Quote(const std::string& value) {\n"
+            "    std::string quoted;\n"
+            "    for (size_t i = 0; i < value.size(); ++i) {\n"
+            "        char c = value[i];\n"
+            "        if (c == '\\'')\n"
+            "            quoted += \"'\\\\''\";\n"
+            "        else\n"
+            "            quoted += c;\n"
+            "    }\n"
+            "    return quoted;\n"
+            "}\n"
+            "\n"
+            "static bool Rodin_Twinstall_Safety(const char* path, std::string& verdict) {\n"
+            "    verdict.clear();\n"
+            "    if (DataManager::GetIntValue(FOX_INSTALL_PREBUILT_ZIP) == 1)\n"
+            "        return true;\n"
+            "    if (!path || !TWFunc::Path_Exists(path)) {\n"
+            "        verdict = \"WARNING: target file is not available; the installer will report the error\";\n"
+            "        LOGINFO(\"RODIN-SAFETY: %s\\n\", verdict.c_str());\n"
+            "        return true;\n"
+            "    }\n"
+            "    if (!TWFunc::Path_Exists(\"/system/bin/rodin-safety-check\")) {\n"
+            "        verdict = \"WARNING: rodin-safety-check is missing from this build\";\n"
+            "        LOGINFO(\"RODIN-SAFETY: %s\\n\", verdict.c_str());\n"
+            "        return true;\n"
+            "    }\n"
+            "    std::string cmd = \"/system/bin/rodin-safety-check check '\" + Rodin_Twinstall_Quote(std::string(path)) + \"'\";\n"
+            "    TWFunc::Exec_Cmd(cmd, false);\n"
+            "    std::ifstream ifs(\"/tmp/rodin-safety-verdict.txt\");\n"
+            "    if (ifs.is_open()) {\n"
+            "        std::string line;\n"
+            "        while (std::getline(ifs, line)) {\n"
+            "            if (!line.empty()) { verdict = line; break; }\n"
+            "        }\n"
+            "        while (!verdict.empty() && (verdict.back() == '\\r' || verdict.back() == '\\n'))\n"
+            "            verdict.pop_back();\n"
+            "    }\n"
+            "    if (verdict.empty())\n"
+            "        verdict = \"WARNING: safety checker produced no verdict\";\n"
+            "    LOGINFO(\"RODIN-SAFETY: %s\\n\", verdict.c_str());\n"
+            "    if (verdict.compare(0, 6, \"UNSAFE\") == 0) {\n"
+            "        gui_print_color(\"error\", \"RODIN-SAFETY: %s\\n\", verdict.c_str());\n"
+            "        return false;\n"
+            "    }\n"
+            "    if (verdict.compare(0, 7, \"WARNING\") == 0)\n"
+            "        gui_print_color(\"warning\", \"RODIN-SAFETY: %s\\n\", verdict.c_str());\n"
+            "    else\n"
+            "        gui_print_color(\"info\", \"RODIN-SAFETY: %s\\n\", verdict.c_str());\n"
+            "    return true;\n"
+            "}\n"
+            "\n"
+        )
+        text = replace_once(text, tw_helper_anchor, helper + tw_helper_anchor, "twinstall.cpp safety helper")
+
+    tw_call_old = "\tgui_msg(Msg(\"installing_zip=Installing zip file '{1}'\")(path));\n"
+    tw_call_new = (
+        "\tstd::string safety_verdict;\n"
+        "\tif (!Rodin_Twinstall_Safety(path, safety_verdict))\n"
+        "\t\treturn INSTALL_CORRUPT;\n"
+        + tw_call_old
+    )
+    if "Rodin_Twinstall_Safety(path, safety_verdict)" not in text:
+        text = replace_once(text, tw_call_old, tw_call_new, "twinstall.cpp safety guard")
+    require("Rodin_Twinstall_Safety(path, safety_verdict)" in text, "twinstall.cpp missing safety guard")
+    install.write_text(text)
+
+    install_xml = source_root / "bootable/recovery/gui/theme/portrait_hdpi/pages/install.xml"
+    text = install_xml.read_text()
+    zip_anchor = (
+        "\t\t\t<slider style=\"slider_action\">\n"
+        "\t\t\t\t<placement x=\"%center_x%\" y=\"%slider_y%\" placement=\"5\"/>\n"
+        "\t\t\t\t<action function=\"flash\">flash_zip</action>\n"
+        "\t\t\t</slider>\n"
+        "\n"
+        "\t\t\t<template name=\"gestures\"/>\n"
+    )
+    zip_new = (
+        "\t\t\t<slider style=\"slider_action\">\n"
+        "\t\t\t\t<placement x=\"%center_x%\" y=\"%slider_y%\" placement=\"5\"/>\n"
+        "\t\t\t\t<action function=\"flash\">flash_zip</action>\n"
+        "\t\t\t</slider>\n"
+        "\n"
+        "\t\t\t<action>\n"
+        "\t\t\t\t<action function=\"rodinsafety\">%tw_filename%</action>\n"
+        "\t\t\t</action>\n"
+        "\n"
+        "\t\t\t<template name=\"gestures\"/>\n"
+    )
+    if "function=\"rodinsafety\"" not in text:
+        text = replace_once(text, zip_anchor, zip_new, "install.xml flash_confirm safety action")
+    img_anchor = (
+        "\t\t\t<slider style=\"slider_action\">\n"
+        "\t\t\t\t<placement x=\"%center_x%\" y=\"%slider_y%\" placement=\"5\"/>\n"
+        "\t\t\t\t<action function=\"page\">flash_image</action>\n"
+        "\t\t\t</slider>\n"
+        "\n"
+        "\t\t\t<action>\n"
+        "\t\t\t\t<touch key=\"back\"/>\n"
+        "\t\t\t\t<action function=\"page\">%install_back%</action>\n"
+        "\t\t\t</action>\n"
+    )
+    img_new = (
+        "\t\t\t<slider style=\"slider_action\">\n"
+        "\t\t\t\t<placement x=\"%center_x%\" y=\"%slider_y%\" placement=\"5\"/>\n"
+        "\t\t\t\t<action function=\"page\">flash_image</action>\n"
+        "\t\t\t</slider>\n"
+        "\n"
+        "\t\t\t<action>\n"
+        "\t\t\t\t<action function=\"rodinsafety\">%tw_filename%</action>\n"
+        "\t\t\t</action>\n"
+        "\n"
+        "\t\t\t<action>\n"
+        "\t\t\t\t<touch key=\"back\"/>\n"
+        "\t\t\t\t<action function=\"page\">%install_back%</action>\n"
+        "\t\t\t</action>\n"
+    )
+    if text.count("function=\"rodinsafety\"") == 1:
+        text = replace_once(text, img_anchor, img_new, "install.xml flash_image_confirm safety action")
+    require(text.count("function=\"rodinsafety\"") == 2, "install.xml missing safety actions after patch")
+    install_xml.write_text(text)
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: patch-orangefox-recovery.py <OrangeFox source root>", file=sys.stderr)
@@ -353,11 +619,12 @@ def main() -> int:
         patch_events(root)
         patch_pages(root)
         patch_twrp_functions(root)
+        patch_safety_ui(root)
         install_branding(root)
     except (OSError, PatchError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print("Applied rodin recovery source fixes and nader branding to", root)
+    print("Applied rodin recovery source fixes, safety checks and nader branding to", root)
     return 0
 
 

@@ -96,6 +96,21 @@ def make_recovery_root(root: Path) -> None:
     (root / "init").symlink_to("/system/bin/init")
     for name in ("libc.so", "libm.so", "libdl.so"):
         write(root / "system/lib64" / name)
+    # The AOSP platform ramdisks do not carry the MediaTek BootControl HAL;
+    # device.mk copies these two prebuilts into the built recovery root.
+    boot_hal = DEVICE / "prebuilt/boot-hal/system/bin/hw/android.hardware.boot-service.mtk_recovery"
+    (root / boot_hal.relative_to(DEVICE / "prebuilt/boot-hal")).parent.mkdir(
+        parents=True, exist_ok=True
+    )
+    shutil.copyfile(
+        boot_hal,
+        root / boot_hal.relative_to(DEVICE / "prebuilt/boot-hal"),
+    )
+    mtk_bsg = DEVICE / "prebuilt/boot-hal/system/lib64/libmtk_bsg.so"
+    shutil.copyfile(
+        mtk_bsg,
+        root / mtk_bsg.relative_to(DEVICE / "prebuilt/boot-hal"),
+    )
     (root / "system/bin/recovery").chmod(0o755)
 
 

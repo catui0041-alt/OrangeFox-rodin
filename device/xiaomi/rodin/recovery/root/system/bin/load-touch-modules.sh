@@ -532,6 +532,10 @@ case "${MODE}" in
             rm -f "${LATE_LOG}.tmp" 2>/dev/null || true
         fi
         log "late diagnostics snapshot written -> ${LATE_LOG}"
+        if [ -x /system/bin/rodin-safety-check ]; then
+            /system/bin/rodin-safety-check base >/dev/null 2>&1 || true
+            log "startup safety report -> /tmp/rodin-safety.txt"
+        fi
         exit 0
         ;;
 

@@ -145,6 +145,22 @@ For a committed profile, record the measured hashes, module count/vermagic,
 bootconfig and fingerprint in `prebuilt/vendor_boot_profiles.json` and store the
 compressed inputs under `prebuilt/profiles/<profile>/`.
 
+### BootControl HAL supplement for AOSP platforms
+
+The stock HyperOS platform ramdisks contain MediaTek's AIDL BootControl
+service `system/bin/hw/android.hardware.boot-service.mtk_recovery` and its
+`system/lib64/libmtk_bsg.so` dependency. The AOSP16/17 platform ramdisks carry
+only `first_stage_ramdisk/system/etc/fstab.mt6899` and kernel modules, while
+`init.recovery.mt6899.rc` starts `rodin_boot_hal` early because vold metadata
+decryption waits on `IBootControl/default`. The two MediaTek files are therefore
+tracked in `prebuilt/boot-hal/` (extracted read-only from stock HyperOS; the
+OS3/OS4 Global and CN platforms all carry byte-identical copies) and copied by
+`device.mk` into `recovery/root/system/bin/hw/` and
+`recovery/root/system/lib64/`. The OrangeFox build supplies the AIDL boot
+framework libraries itself, so no other platform libraries are overlaid. See
+`prebuilt/boot-hal/README.md` for hashes, provenance and the recovery-only
+scope.
+
 ## Recorded `os3_global` baseline provenance (measured, not assumed)
 
 The recorded 2026-10-09 baseline was cross-checked against the committed copy.
