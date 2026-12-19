@@ -14,8 +14,12 @@ the recovery image is built, so the pinned commits themselves never change:
 * twrp-functions.cpp: never write compressed recovery logs into a nearly full
   /cache (ENOSPC from pigz); fall back to /data or skip cleanly, and harden
   Copy_Log's pipe/open/wait handling.
-* theme branding: install the maintainer photo (nader) as the About
-  maintainer_img and as the portrait splash background (Splash/user.png).
+* theme branding and Arabic UI: install the maintainer photo (nader) only
+  as the About maintainer_img (the stock OrangeFox splash stays clean, with
+  no photo); bundle DejaVuSans.ttf, override every theme font in ar_SA.xml,
+  add the 10 strings ar_SA.xml was missing, and rewrite its Arabic values
+  into shaped Presentation Forms-B in visual order for the one-glyph-per-
+  codepoint recovery renderer.
 * safety UI and installer guard: add the rodinsafety GUI action, show its
   verdict on the ZIP/image confirmation pages, and block UNSAFE targets in
   TWinstall_zip/flashimage before any flash starts.
@@ -25,7 +29,12 @@ Usage: python3 patch-orangefox-recovery.py <OrangeFox source root>
 
 from __future__ import annotations
 
+import hashlib
+import html
+import re
 import sys
+import unicodedata
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -329,19 +338,492 @@ def patch_twrp_functions(source_root: Path) -> None:
 
 
 def install_branding(source_root: Path) -> None:
-    """Copy the tracked nader branding PNGs over the default theme resources."""
+    """Copy the tracked nader maintainer photo over the theme About image."""
     device_root = Path(__file__).resolve().parent.parent
-    assets = {
-        device_root / "prebuilt/branding/maintainer.png":
-            source_root / "bootable/recovery/gui/theme/portrait_hdpi/images/Default/About/maintainer.png",
-        device_root / "prebuilt/branding/splash_user.png":
-            source_root / "bootable/recovery/gui/theme/portrait_hdpi/images/Splash/user.png",
-    }
-    for src, dst in assets.items():
-        require(src.is_file(), f"missing branding asset {src}")
-        require(dst.parent.is_dir(), f"theme branding directory missing: {dst.parent.relative_to(source_root)}")
-        if not dst.is_file() or dst.read_bytes() != src.read_bytes():
-            dst.write_bytes(src.read_bytes())
+    src = device_root / "prebuilt/branding/maintainer.png"
+    dst = source_root / "bootable/recovery/gui/theme/portrait_hdpi/images/Default/About/maintainer.png"
+    require(src.is_file(), f"missing branding asset {src}")
+    require(dst.parent.is_dir(), f"theme branding directory missing: {dst.parent.relative_to(source_root)}")
+    if not dst.is_file() or dst.read_bytes() != src.read_bytes():
+        dst.write_bytes(src.read_bytes())
+
+
+# ---------------------------------------------------------------------------
+# Arabic shaping and bidi reordering for the OrangeFox theme renderer.
+#
+# The recovery text renderer (minuitwrp/truetype.cpp) walks the UTF-8 string
+# and blits one glyph per codepoint, left to right, with no bidi and no
+# complex-text shaping.  ar_SA.xml values therefore have to carry text that is
+# already shaped into Arabic Presentation Forms-B and already reordered into
+# visual left-to-right order.  The shaping rules were validated string by
+# string against arabic_reshaper 3.1.0 and python-bidi 0.4.2 over the real
+# ar_SA.xml, and every output codepoint was checked against the DejaVuSans
+# cmap.
+# ---------------------------------------------------------------------------
+
+ARABIC_FONT_NAME = "DejaVuSans.ttf"
+ARABIC_FONT_LICENSE_NAME = "DejaVuSans-LICENSE.txt"
+ARABIC_FONT_SHA256 = "b4c632e3cdf9acc7f28758fb5a323c8524d7fc6660d46904d9b6cbe2809c419c"
+# Font resource names defined by ui.xml and its includes (themes/font.xml,
+# resources/images.xml, pages/recovery.xml).
+ARABIC_FONT_OVERRIDES = (
+    "status", "bigfont", "body1", "body2", "subhead", "title", "mainbutton",
+    "button", "menu", "input_fail", "splash", "font_l", "font_m", "font_s",
+    "font_b", "keylabel", "keylabel-bold", "keylabel-num", "keylabel-small",
+    "keylabel-longpress", "Secondary", "Secondary-navbar", "Secondary-title",
+    "caption", "clock", "info", "font1", "font2", "font3", "font4", "font5",
+    "font6", "font7", "orangefont", "about", "fixed", "of", "recovery",
+)
+# Strings en.xml defines but ar_SA.xml never had, so the UI fell back to
+# English for them.
+ARABIC_ADDED_STRINGS = {
+    "brand_theme_no_accents": "لا تدعم أنماط العلامة الألوان المميزة",
+    "listbox_group_additions": "إضافات",
+    "listbox_group_dynamic_part": "الأقسام الديناميكية",
+    "listbox_group_main": "الرئيسي",
+    "listbox_group_static_part": "الأقسام الثابتة",
+    "partitions_management": "إدارة الأقسام",
+    "remove_factory_reset_protection": "إزالة حماية إعادة ضبط المصنع",
+    "theme_custom_style": "السمات الكلاسيكية",
+    "theme_fox_style": "أنماط العلامة",
+}
+# Unit labels are concatenated directly after a number by the C++ callers
+# ("123" + kbyte/mbyte), so they are shaped and reordered like other Arabic
+# values and prefixed with a space, matching en.xml's " KB"/" MB".
+ARABIC_UNIT_STRINGS = {
+    "kbyte": "كيلوبايت",
+    "mbyte": "ميجابايت",
+}
+ARABIC_FONT_OVERRIDE_COMMENT = "<!-- Font overrides - only change these if your language requires special characters -->"
+
+# Arabic letters -> (isolated, final, initial, medial) presentation forms.
+ARABIC_FORMS = {
+    0x0621: (0xFE80, 0x0000, 0x0000, 0x0000),
+    0x0622: (0xFE81, 0xFE82, 0x0000, 0x0000),
+    0x0623: (0xFE83, 0xFE84, 0x0000, 0x0000),
+    0x0624: (0xFE85, 0xFE86, 0x0000, 0x0000),
+    0x0625: (0xFE87, 0xFE88, 0x0000, 0x0000),
+    0x0626: (0xFE89, 0xFE8A, 0xFE8B, 0xFE8C),
+    0x0627: (0xFE8D, 0xFE8E, 0x0000, 0x0000),
+    0x0628: (0xFE8F, 0xFE90, 0xFE91, 0xFE92),
+    0x0629: (0xFE93, 0xFE94, 0x0000, 0x0000),
+    0x062A: (0xFE95, 0xFE96, 0xFE97, 0xFE98),
+    0x062B: (0xFE99, 0xFE9A, 0xFE9B, 0xFE9C),
+    0x062C: (0xFE9D, 0xFE9E, 0xFE9F, 0xFEA0),
+    0x062D: (0xFEA1, 0xFEA2, 0xFEA3, 0xFEA4),
+    0x062E: (0xFEA5, 0xFEA6, 0xFEA7, 0xFEA8),
+    0x062F: (0xFEA9, 0xFEAA, 0x0000, 0x0000),
+    0x0630: (0xFEAB, 0xFEAC, 0x0000, 0x0000),
+    0x0631: (0xFEAD, 0xFEAE, 0x0000, 0x0000),
+    0x0632: (0xFEAF, 0xFEB0, 0x0000, 0x0000),
+    0x0633: (0xFEB1, 0xFEB2, 0xFEB3, 0xFEB4),
+    0x0634: (0xFEB5, 0xFEB6, 0xFEB7, 0xFEB8),
+    0x0635: (0xFEB9, 0xFEBA, 0xFEBB, 0xFEBC),
+    0x0636: (0xFEBD, 0xFEBE, 0xFEBF, 0xFEC0),
+    0x0637: (0xFEC1, 0xFEC2, 0xFEC3, 0xFEC4),
+    0x0638: (0xFEC5, 0xFEC6, 0xFEC7, 0xFEC8),
+    0x0639: (0xFEC9, 0xFECA, 0xFECB, 0xFECC),
+    0x063A: (0xFECD, 0xFECE, 0xFECF, 0xFED0),
+    0x0640: (0x0640, 0x0640, 0x0640, 0x0640),  # tatweel joins on both sides
+    0x0641: (0xFED1, 0xFED2, 0xFED3, 0xFED4),
+    0x0642: (0xFED5, 0xFED6, 0xFED7, 0xFED8),
+    0x0643: (0xFED9, 0xFEDA, 0xFEDB, 0xFEDC),
+    0x0644: (0xFEDD, 0xFEDE, 0xFEDF, 0xFEE0),
+    0x0645: (0xFEE1, 0xFEE2, 0xFEE3, 0xFEE4),
+    0x0646: (0xFEE5, 0xFEE6, 0xFEE7, 0xFEE8),
+    0x0647: (0xFEE9, 0xFEEA, 0xFEEB, 0xFEEC),
+    0x0648: (0xFEED, 0xFEEE, 0x0000, 0x0000),
+    0x0649: (0xFEEF, 0xFEF0, 0x0000, 0x0000),
+    0x064A: (0xFEF1, 0xFEF2, 0xFEF3, 0xFEF4),
+}
+
+# lam + alef ligatures: alef -> (isolated, final)
+LAM_ALEF = {
+    0x0622: (0xFEF5, 0xFEF6),
+    0x0623: (0xFEF7, 0xFEF8),
+    0x0625: (0xFEF9, 0xFEFA),
+    0x0627: (0xFEFB, 0xFEFC),
+}
+
+# Combining marks that the renderer cannot position; they are dropped.
+MARK_RANGES = (
+    (0x0610, 0x061A),
+    (0x064B, 0x065F),
+    (0x0670, 0x0670),
+    (0x06D6, 0x06DC),
+    (0x06DF, 0x06E4),
+    (0x06E7, 0x06E8),
+    (0x06EA, 0x06ED),
+    (0x08D3, 0x08E1),
+    (0x08E3, 0x08FF),
+)
+
+# Explicit bidi controls have no glyphs and would render as tofu.
+BIDI_CONTROLS = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A)) | {
+    0x200E, 0x200F, 0x061C,
+}
+
+PRESENTATION_FORMS = re.compile("[\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+# Atomic left-to-right runs: %data_manager% variables (including a trailing
+# run of literal percent signs such as the "%%" in the brightness label),
+# printf placeholders and {1} style substitutions.
+TOKEN_RE = re.compile(
+    r"%(?:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)?%%?"
+    r"|%(?:[0-9]+\$)?[-+ #0']*[0-9]*(?:\.[0-9]+)?(?:hh|h|ll|l|j|z|t|L)?[diouxXfFeEgGaAcspn]"
+)
+
+# Real C printf conversions (not %data_manager% variables).
+PRINTF_RE = re.compile(
+    r"%(?:[0-9]+\$)?[-+ #0']*[0-9]*(?:\.[0-9]+)?(?:hh|h|ll|l|j|z|t|L)?[diouxXfFeEgGaAcspn]"
+)
+VARIABLE_RE = re.compile(r"%([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)%")
+PRINTF_CONVERSIONS = set("diouxXfFeEgGaAcspn")
+
+MIRROR = {
+    "(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{",
+    "<": ">", ">": "<", "\u00ab": "\u00bb", "\u00bb": "\u00ab",
+    "\u2039": "\u203a", "\u203a": "\u2039", "\u2045": "\u2046",
+    "\u2046": "\u2045",
+}
+
+
+def _is_mark(ch):
+    cp = ord(ch)
+    return any(a <= cp <= b for a, b in MARK_RANGES)
+
+
+def _is_arabic_letter(ch):
+    # U+0640 ARABIC TATWEEL is kept as-is (it is a joining glyph, not a letter).
+    return 0x0621 <= ord(ch) <= 0x064A and ord(ch) != 0x0640
+
+
+def _joins_forward(ch):
+    forms = ARABIC_FORMS.get(ord(ch))
+    return bool(forms and (forms[2] or forms[3]))
+
+
+def _accepts_prev(ch):
+    forms = ARABIC_FORMS.get(ord(ch))
+    return bool(forms and (forms[1] or forms[3]))
+
+
+def is_printf_format(text):
+    """True when the string is a C format string for sprintf.
+
+    A %data_manager% variable is not a format specifier, but a one letter
+    variable such as %i% is indistinguishable from a printf conversion and is
+    treated as one.
+    """
+    def keep_conversion(match):
+        name = match.group(1)
+        if len(name) == 1 and name in PRINTF_CONVERSIONS:
+            return match.group(0)
+        return ""
+
+    stripped = VARIABLE_RE.sub(keep_conversion, text)
+    return bool(PRINTF_RE.search(stripped))
+
+
+def has_arabic(text):
+    return any(_is_arabic_letter(ch) for ch in text)
+
+
+def shape_arabic(text):
+    """Shape Arabic letters into their context presentation forms."""
+    chars = [ch for ch in text if not _is_mark(ch) and ord(ch) not in BIDI_CONTROLS]
+    out = []
+    i = 0
+    n = len(chars)
+    while i < n:
+        ch = chars[i]
+        cp = ord(ch)
+        if cp == 0x0644 and i + 1 < n and ord(chars[i + 1]) in LAM_ALEF:
+            isolated, final = LAM_ALEF[ord(chars[i + 1])]
+            out.append(chr(final if i > 0 and _joins_forward(chars[i - 1]) else isolated))
+            i += 2
+            continue
+        forms = ARABIC_FORMS.get(cp)
+        if forms:
+            prev_joins = i > 0 and _joins_forward(chars[i - 1]) and _accepts_prev(ch)
+            next_joins = (
+                i + 1 < n and _joins_forward(ch) and _accepts_prev(chars[i + 1])
+            )
+            if prev_joins and next_joins and forms[3]:
+                out.append(chr(forms[3]))
+            elif prev_joins and forms[1]:
+                out.append(chr(forms[1]))
+            elif next_joins and forms[2]:
+                out.append(chr(forms[2]))
+            else:
+                out.append(chr(forms[0]))
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _bidi_type(ch, token):
+    if token:
+        # A placeholder behaves like a number: it is drawn left to right as a
+        # unit and it counts as RTL when resolving surrounding punctuation.
+        return "EN"
+    bidi = unicodedata.bidirectional(ch)
+    if bidi in ("R", "AL"):
+        return "R"
+    if bidi == "L":
+        return "L"
+    if bidi == "EN":
+        return "EN"
+    if bidi == "AN":
+        return "AN"
+    if bidi == "NSM":
+        return "NSM"
+    if bidi in ("WS", "B", "S"):
+        return "WS"
+    if bidi == "ES":
+        return "ES"
+    if bidi == "ET":
+        return "ET"
+    if bidi == "CS":
+        return "CS"
+    return "ON"
+
+
+def _token_mask(text):
+    mask = [False] * len(text)
+    for match in TOKEN_RE.finditer(text):
+        for index in range(match.start(), match.end()):
+            mask[index] = True
+    return mask
+
+
+def visual_order(text, base_level=1):
+    """Reorder shaped text into visual order for a left-to-right renderer.
+
+    A compact implementation of the unicode bidi algorithm rules that matter
+    for short UI labels: W1-W7, N1-N2, I1-I2, L2 and mirroring.
+    """
+    types = [_bidi_type(ch, m) for ch, m in zip(text, _token_mask(text))]
+    n = len(types)
+    if n == 0:
+        return text
+    base = "R" if base_level % 2 else "L"
+
+    # W1: non-spacing marks take the type of the previous character.
+    previous = base
+    for i in range(n):
+        if types[i] == "NSM":
+            types[i] = previous
+        elif types[i] not in ("WS", "ON", "ES", "ET", "CS", "BN"):
+            previous = types[i]
+
+    # W2: european numbers after arabic letters become arabic numbers.
+    last_strong = base
+    for i in range(n):
+        if types[i] in ("R", "L", "AL"):
+            last_strong = types[i]
+        elif types[i] == "EN" and last_strong == "AL":
+            types[i] = "AN"
+
+    # W3
+    types = ["R" if t == "AL" else t for t in types]
+
+    # W4: a single separator between two numbers joins them.
+    for i in range(1, n - 1):
+        if types[i] == "ES" and types[i - 1] == types[i + 1] == "EN":
+            types[i] = "EN"
+        elif types[i] == "CS":
+            if types[i - 1] == types[i + 1] == "EN":
+                types[i] = "EN"
+            elif types[i - 1] == types[i + 1] == "AN":
+                types[i] = "AN"
+
+    # W5: european terminators next to a european number become numbers.
+    i = 0
+    while i < n:
+        if types[i] == "ET":
+            j = i
+            while j < n and types[j] == "ET":
+                j += 1
+            if (i > 0 and types[i - 1] == "EN") or (j < n and types[j] == "EN"):
+                for k in range(i, j):
+                    types[k] = "EN"
+            i = j
+        else:
+            i += 1
+
+    # W6
+    types = ["ON" if t in ("ES", "ET", "CS") else t for t in types]
+
+    # W7
+    last_strong = base
+    for i in range(n):
+        if types[i] in ("R", "L"):
+            last_strong = types[i]
+        elif types[i] == "EN" and last_strong == "L":
+            types[i] = "L"
+
+    # N1/N2
+    strong = {"R": "R", "L": "L", "EN": "R", "AN": "R"}
+    neutral = ("WS", "ON", "BN")
+    i = 0
+    while i < n:
+        if types[i] in neutral:
+            j = i
+            while j < n and types[j] in neutral:
+                j += 1
+            before = strong.get(types[i - 1], base) if i > 0 else base
+            after = strong.get(types[j], base) if j < n else base
+            resolved = before if before == after else base
+            for k in range(i, j):
+                types[k] = resolved
+            i = j
+        else:
+            i += 1
+
+    # I1/I2
+    levels = []
+    for t in types:
+        if base_level % 2 == 0:
+            levels.append(base_level + (1 if t == "R" else 2 if t in ("EN", "AN") else 0))
+        else:
+            levels.append(base_level + (1 if t in ("L", "EN", "AN") else 0))
+
+    # L2: reverse every run from the highest level down to the lowest odd one.
+    order = list(range(n))
+    highest = max(levels) if levels else 0
+    for level in range(highest, 0, -1):
+        i = 0
+        while i < n:
+            if levels[order[i]] >= level:
+                j = i
+                while j < n and levels[order[j]] >= level:
+                    j += 1
+                order[i:j] = reversed(order[i:j])
+                i = j
+            else:
+                i += 1
+
+    out = []
+    for index in order:
+        ch = text[index]
+        if levels[index] % 2 == 1:
+            ch = MIRROR.get(ch, ch)
+        out.append(ch)
+    return "".join(out)
+
+
+def to_visual(text):
+    """Return the string the recovery renderer should receive.
+
+    Arabic text is shaped and reordered.  C printf format strings keep their
+    logical order because the argument order of sprintf must not change; their
+    Arabic words are still shaped.
+    """
+    if not has_arabic(text) or PRESENTATION_FORMS.search(text):
+        return text
+    shaped = shape_arabic(text)
+    if is_printf_format(text):
+        return shaped
+    return visual_order(shaped)
+
+
+def _transform_value(value):
+    if "<" in value:
+        return value
+    decoded = html.unescape(value)
+    if not has_arabic(decoded):
+        return value
+    shaped = to_visual(decoded)
+    return shaped.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+STRING_RE = re.compile(r'<string name="([^"]+)"([^>]*)>([^<]*)</string>')
+
+
+def transform_language_xml(text):
+    """Rewrite every plain <string> value in an OrangeFox language XML."""
+    def replace(match):
+        value = _transform_value(match.group(3))
+        return f'<string name="{match.group(1)}"{match.group(2)}>{value}</string>'
+
+    return STRING_RE.sub(replace, text)
+
+
+def _xml_escape(value: str) -> str:
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _upsert_language_string(text: str, name: str, value: str) -> str:
+    pattern = re.compile(r'(<string name="%s"(?:[^>]*)?>)([^<]*)(</string>)' % re.escape(name))
+    found = pattern.findall(text)
+    require(len(found) <= 1, f'ar_SA.xml: duplicate <string name="{name}">')
+    if found:
+        return pattern.sub(lambda match: match.group(1) + value + match.group(3), text, count=1)
+    closing = "\n\t</resources>"
+    require(text.count(closing) == 1, "ar_SA.xml: expected a single closing resources tag")
+    element = '\n\t\t<string name="%s">%s</string>' % (name, value)
+    return text.replace(closing, element + closing, 1)
+
+
+def install_arabic_language(source_root: Path) -> None:
+    """Bundle DejaVuSans and make ar_SA.xml renderable by the theme renderer."""
+    device_root = Path(__file__).resolve().parent.parent
+    font_src = device_root / "prebuilt/fonts" / ARABIC_FONT_NAME
+    license_src = device_root / "prebuilt/fonts" / ARABIC_FONT_LICENSE_NAME
+    require(font_src.is_file(), f"missing Arabic UI font {font_src}")
+    require(license_src.is_file(), f"missing Arabic UI font licence {license_src}")
+    font_bytes = font_src.read_bytes()
+    require(
+        hashlib.sha256(font_bytes).hexdigest() == ARABIC_FONT_SHA256,
+        f"{font_src} does not match the pinned sha256",
+    )
+    fonts_dir = source_root / "bootable/recovery/gui/theme/common/fonts"
+    require(fonts_dir.is_dir(), "theme common fonts directory is missing")
+    for name, data in ((ARABIC_FONT_NAME, font_bytes), (ARABIC_FONT_LICENSE_NAME, license_src.read_bytes())):
+        dst = fonts_dir / name
+        if not dst.is_file() or dst.read_bytes() != data:
+            dst.write_bytes(data)
+
+    language = source_root / "bootable/recovery/gui/theme/common/languages/ar_SA.xml"
+    text = language.read_text(encoding="utf-8")
+
+    if f'filename="{ARABIC_FONT_NAME}"' not in text:
+        require(text.count(ARABIC_FONT_OVERRIDE_COMMENT) == 1, "ar_SA.xml: font override comment anchor missing")
+        overrides = "".join(
+            '\t\t<resource name="%s" type="fontoverride" filename="%s" scale="100"/>\n'
+            % (name, ARABIC_FONT_NAME)
+            for name in ARABIC_FONT_OVERRIDES
+        )
+        text = text.replace(
+            ARABIC_FONT_OVERRIDE_COMMENT + "\n",
+            ARABIC_FONT_OVERRIDE_COMMENT + "\n" + overrides,
+            1,
+        )
+
+    text = transform_language_xml(text)
+
+    for name, word in ARABIC_ADDED_STRINGS.items():
+        text = _upsert_language_string(text, name, _xml_escape(to_visual(word)))
+    for name, word in ARABIC_UNIT_STRINGS.items():
+        text = _upsert_language_string(text, name, " " + _xml_escape(to_visual(word)))
+
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise PatchError(f"ar_SA.xml is not well-formed after patching: {exc}") from exc
+
+    leftover = []
+    for element in root.iter("string"):
+        value = element.text or ""
+        if has_arabic(value) or any(_is_mark(ch) for ch in value) or any(ord(ch) in BIDI_CONTROLS for ch in value):
+            leftover.append(element.attrib.get("name", "?"))
+    require(not leftover, f"ar_SA.xml still has unshaped Arabic, marks or bidi controls in: {', '.join(leftover)}")
+    require(f'filename="{ARABIC_FONT_NAME}"' in text, "ar_SA.xml: DejaVuSans font overrides missing")
+
+    if language.read_text(encoding="utf-8") != text:
+        language.write_text(text, encoding="utf-8")
 
 
 
@@ -621,10 +1103,11 @@ def main() -> int:
         patch_twrp_functions(root)
         patch_safety_ui(root)
         install_branding(root)
+        install_arabic_language(root)
     except (OSError, PatchError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print("Applied rodin recovery source fixes, safety checks and nader branding to", root)
+    print("Applied rodin recovery source fixes, safety checks, nader branding and Arabic UI support to", root)
     return 0
 
 

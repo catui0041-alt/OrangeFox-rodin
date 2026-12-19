@@ -67,7 +67,9 @@ required=(
     "device/xiaomi/rodin/prebuilt/profiles/aosp17/bootconfig"
     "device/xiaomi/rodin/prebuilt/branding/nader.jpg"
     "device/xiaomi/rodin/prebuilt/branding/maintainer.png"
-    "device/xiaomi/rodin/prebuilt/branding/splash_user.png"
+    "device/xiaomi/rodin/prebuilt/fonts/DejaVuSans.ttf"
+    "device/xiaomi/rodin/prebuilt/fonts/DejaVuSans-LICENSE.txt"
+    "device/xiaomi/rodin/prebuilt/fonts/README.md"
     "device/xiaomi/rodin/recovery/root/vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml"
     "device/xiaomi/rodin/prebuilt/README.md"
     "device/xiaomi/rodin/prebuilt/haptics/firmware/aw8697_haptic.bin"
@@ -604,6 +606,12 @@ first_stage_ramdisk/fstab.mt6899
             else
                 pass "the recovery trim keeps $(wc -w <<< "${recovery_essentials}") payload files and drops $(wc -w <<< "${trim_paths}")"
             fi
+            if grep -q '^RECOVERY_LANGUAGES_KEEP="en\.xml ar_SA\.xml"$' "${boot_script}" &&
+               grep -qF 'TW_DEFAULT_LANGUAGE := ar_SA' "${DEVICE_DIR}/BoardConfig.mk"; then
+                pass "the recovery trim keeps ar_SA.xml (the default language) alongside en.xml"
+            else
+                fail "make-vendor-boot.sh would delete twres/languages/ar_SA.xml that TW_DEFAULT_LANGUAGE loads"
+            fi
         fi
     fi
 
@@ -915,10 +923,21 @@ if [[ -f "${DEVICE_DIR}/fox_rodin.mk" ]] &&
    grep -qF 'OF_MAINTAINER := nader' "${DEVICE_DIR}/fox_rodin.mk" &&
    grep -qF 'def install_branding' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
    grep -qF 'prebuilt/branding/maintainer.png' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
-   grep -qF 'prebuilt/branding/splash_user.png' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py"; then
-    pass "the maintainer name and photo are wired into the pinned OrangeFox theme by the patcher"
+   ! grep -qF 'splash_user.png' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   [[ ! -e "${DEVICE_DIR}/prebuilt/branding/splash_user.png" ]]; then
+    pass "the maintainer name and About photo are wired into the OrangeFox theme (no splash photo)"
 else
-    fail "maintainer branding is missing from fox_rodin.mk, the patcher or prebuilt/branding"
+    fail "maintainer branding is missing from fox_rodin.mk, the patcher or prebuilt/branding, or the removed splash photo is referenced again"
+fi
+if grep -qF 'def install_arabic_language' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'prebuilt/fonts' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'DejaVuSans.ttf' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'type="fontoverride"' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'transform_language_xml' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   [[ -s "${DEVICE_DIR}/prebuilt/fonts/DejaVuSans.ttf" ]]; then
+    pass "the patcher bundles DejaVuSans, overrides the theme fonts and shapes ar_SA for the recovery renderer"
+else
+    fail "Arabic UI font override or ar_SA shaping is missing from the patcher or prebuilt/fonts"
 fi
 if grep -qF 'Publish individual release assets (no archive)' "${ofox_workflow}" &&
    grep -qF 'OrangeFox-rodin-*.img*' "${ofox_workflow}" &&

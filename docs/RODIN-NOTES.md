@@ -650,7 +650,16 @@ PBRP الخاصة API 34. لا مانع ثابتًا ظاهرًا، لكن هذ�
   `OrangeFox-rodin-AOSP16-AVB-DISABLED.img`، وتنشر CI كل ملف كأصل Release
   مستقل بلا أي أرشيف ZIP جامع.
 * هوية المشرف `OF_MAINTAINER := nader` مع صورته في About (`maintainer_img`)
-  وخلفية شاشة البداية (`Splash/user.png`) تُركّب عبر patcher المصدر نفسه.
+  تُركّب عبر patcher المصدر نفسه. أُزيلت صورة شاشة البداية (`Splash/user.png`)
+  لأنها كانت تغطي شعار OrangeFox. أُضيف خط `DejaVuSans.ttf` (مع رخصته) إلى
+  `prebuilt/fonts/` ويُثبّته الـpatcher في `gui/theme/common/fonts/` مع
+  `fontoverride` لكل خطوط الثيم في `ar_SA.xml` (38 اسمًا) وتحويل نصوص
+  `<string>` العربية إلى Presentation Forms-B بترتيب بصري LTR يناسب عارض
+  الحرف-لكل-كودبوينت، مع إضافة المفاتيح العشرة الناقصة من `en.xml`
+  (`brand_theme_no_accents`, `kbyte`, `listbox_group_additions`,
+  `listbox_group_dynamic_part`, `listbox_group_main`,
+  `listbox_group_static_part`, `partitions_management`,
+  `remove_factory_reset_protection`, `theme_custom_style`, `theme_fox_style`).
 * إصلاحات سجلات الإصدار القديم مثبتة: لغة `ar_SA` مع تحويل `ar` القديم،
   فيرموير SIH6887 وانتظار عقدة activate ومسار اهتزاز معاير، بديل `/data`
   عند امتلاء `/cache`، وإزالة فحص `/usb_otg`. كل ذلك بقياسات بناء سحابي
@@ -682,3 +691,23 @@ PBRP الخاصة API 34. لا مانع ثابتًا ظاهرًا، لكن هذ�
   بنسبة 100%. لا يستطيع الفاحص إثبات توافق ROM/النواة/الفيرموير المثبت أو
   سلامة الإقلاع الفعلي؛ طابق الإصدار والمنطقة والشريحة واحتفظ بصورة رجوع.
   كل ما سبق مختبر ثابتًا/محليًا فقط ولم يُثبت على العتاد بعد.
+
+## متابعة 2026-12-19: إصلاح النصوص العربية وصورة شاشة البداية
+
+* **سبب الكلام الناقص/الفارغ في واجهة `ar_SA`**: سكربت التقليم
+  `make-vendor-boot.sh` كان يحتفظ بـ`twres/languages/en.xml` وحده ويحذف
+  `ar_SA.xml`، بينما `TW_DEFAULT_LANGUAGE := ar_SA` يحمّل `twres/languages/
+  ar_SA.xml`؛ فتفشل قراءة اللغة وتبقى كثير من العناوين فارغة. صار
+  `RECOVERY_LANGUAGES_KEEP="en.xml ar_SA.xml"` ويُثبت `verify-tree.sh` ذلك.
+  وانضاف إليه أن خطوط الثيم (Roboto/GoogleSans/InterDisplay…) بلا محارف
+  عربية أصلًا، والعارض يرسم حرفًا واحدًا لكل كودبوينت بلا تشكيل ولا bidi؛
+  لذلك يُضمَّن `DejaVuSans.ttf` مع رخصته ويُستبدل عبر 38 `fontoverride`
+  في `ar_SA.xml`، وتُحوَّل كل قيم `<string>` العربية إلى Presentation
+  Forms-B بترتيب بصري، وتُضاف المفاتيح العشرة الناقصة.
+* **صورة شاشة البداية**: `Splash/user.png` (صورة `nader` القديمة) كانت تغطي
+  شعار OrangeFox؛ أُزيلت من `prebuilt/branding/` ومن `install_branding()`،
+  وبقيت `maintainer.png` لصفحة About فقط مع `OF_MAINTAINER := nader`.
+  شاشة البداية تعود إلى خلفية الثيم الأصلية الشفافة.
+* **الحالة**: التعديلات مختبرة محليًا فقط (اختبارات الوحدة و`verify-tree.sh`
+  والتحقق من تشكيل/ترتيب كل النصوص مقابل مراجع مستقلة وغطاء cmap)؛ لم يُبنَ
+  بعد بناء سحابي جديد ولم تُثبت النتيجة على العتاد.

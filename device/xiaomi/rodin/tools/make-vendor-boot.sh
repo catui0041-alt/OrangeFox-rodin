@@ -148,7 +148,7 @@ mkdir -p "${OUT_DIR_IMAGES}"
 # Current trim inventory for the protective combined-ramdisk budget. The named
 # essentials below are only a subset: complete service/helper/dlopen coverage
 # remains a separate gate, not something this existence check can certify.
-RECOVERY_LANGUAGES_KEEP=en.xml
+RECOVERY_LANGUAGES_KEEP="en.xml ar_SA.xml"
 RECOVERY_TRIM_PATHS="
 twres/fonts/DroidSansFallback.ttf
 twres/fonts/NotoSansCJKjp-Regular.ttf
@@ -188,8 +188,12 @@ first_stage_ramdisk/fstab.mt6899
 echo "== trimming the recovery root"
 for f in ${RECOVERY_TRIM_PATHS}; do rm -f "${RECOVERY_ROOT}/${f}"; done
 if [[ -d "${RECOVERY_ROOT}/twres/languages" ]]; then
+    keep_language=()
+    for language in ${RECOVERY_LANGUAGES_KEEP}; do
+        keep_language+=(! -name "${language}")
+    done
     find "${RECOVERY_ROOT}/twres/languages" -maxdepth 1 -type f -name '*.xml' \
-        ! -name "${RECOVERY_LANGUAGES_KEEP}" -delete
+        "${keep_language[@]}" -delete
 fi
 # ui.xml declares one <font> per language; a declaration whose file is gone is
 # still opened by the theme loader, so drop the declarations with the fonts.
