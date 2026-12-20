@@ -55,16 +55,13 @@ on:
           - none
           - avrea-disk-ofox-200gb
       profiles:
-        description: Firmware profile(s) to build (per-profile isolated outputs)
+        description: Firmware profile(s) to build (unified HyperOS + AOSP 16 + AOSP 17 = 6 images with AVB)
         required: true
         default: all
         type: choice
         options:
           - all
-          - os3_global
-          - os3_cn
-          - os4_global
-          - os4_cn
+          - hos
           - aosp16
           - aosp17
       sign_image:
@@ -632,11 +629,13 @@ jobs:
             echo "Per-profile verified inputs and outputs (see RODIN-ORANGEFOX-BUILD.md):"
             cat "$FOX_TOP/out/target/product/rodin/RODIN-ORANGEFOX-OUTPUTS.tsv"
             echo ""
+            echo "The unified HyperOS profile (hos) covers HyperOS 3/4 Global and China"
+            echo "on Android 15 GKI 6.6 kernels using the 247-module OS4 baseline; AOSP16"
+            echo "and AOSP17 stay separate because their FDT, bootconfig and fstab differ."
             echo "Every image keeps its own selected stock platform fragment, DTB/wrapper,"
             echo "bootconfig and unsigned AVB hash footer copied from that profile's stock"
-            echo "baseline; only the recovery fragment is new. Never mix Global/China or"
-            echo "OS3/OS4 inputs. Keep each profile's matching stock vendor_boot rollback"
-            echo "and agree one test first."
+            echo "baseline; only the recovery fragment is new. Keep a matching stock"
+            echo "vendor_boot rollback and agree one test first."
             echo "This is an unofficial OrangeFox build for the POCO X7 Pro / Redmi Turbo 4."
             echo "Images are published as separate release assets, never as one bundled archive."
             echo "Download only the single image matching your installed OS/region."

@@ -1,53 +1,25 @@
 {
   "schema": 1,
-  "note": "Per-firmware vendor_boot profiles for rodin. Every profile pins the exact stock vendor_boot.img (SHA-256) that must be used as its AVB/header/rollback baseline, the exact platform ramdisk CPIO (SHA-256), the module count and kernel vermagic, and the stock AVB footer fingerprint. Never substitute another profile's files. file_tag is the short, human-readable token embedded in the released image filename (OrangeFox-rodin-<file_tag>-AVB-<variant>.img).",
+  "note": "Firmware vendor_boot profiles for rodin: one unified HyperOS profile (hos, covering HyperOS 3/4 Global & CN across Android 15 6.6 GKI kernels) plus separate aosp16 and aosp17 profiles (6 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, the exact platform ramdisk CPIO (SHA-256), module count/vermagic, and stock AVB footer fingerprint. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
   "shared_dtb": {
     "path": "prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped",
     "sha256": "3417cb52607069aa942da6d7d323886cd753d2ea181783d0c05f1f12861d9cc6",
     "size": 444905
   },
-  "profiles": {
-    "os3_global": {
-      "title": "HyperOS 3 Global (OS3.0.302.0.WOJMIXM)",
-      "os": "HyperOS 3",
-      "os_version": "OS3.0.302.0.WOJMIXM",
-      "region": "global",
-      "kind": "hos",
-      "stock_image": "prebuilt/vendor_boot_stock.img",
-      "stock_image_encoding": "raw",
+  "legacy_hos_baselines": [
+    {
+      "id": "os3_global",
       "stock_image_sha256": "d69219243c3a779b4d8520326bf5ca9548aced2b8b2005d6f45d873c9aa85f60",
-      "stock_image_size": 67108864,
-      "platform": "prebuilt/vendor_ramdisk00",
-      "platform_encoding": "lz4",
       "platform_cpio_sha256": "f10037083cb6fa3ee76c795a3dff33b6fcd64bb61cc293c4e8b9aad887f2403b",
-      "module_count": 244,
-      "module_vermagic": "6.6.118-android15-8-g461cf67b3067-4k",
-      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys",
-      "file_tag": "HyperOS3-Global"
-    },
-    "os3_cn": {
-      "title": "HyperOS 3 China (OS3.0.305.0.WOJCNXM)",
-      "os": "HyperOS 3",
-      "os_version": "OS3.0.305.0.WOJCNXM",
-      "region": "china",
-      "kind": "hos",
-      "stock_image": "prebuilt/profiles/os3_cn/vendor_boot_stock.img.zst",
-      "stock_image_encoding": "zstd",
-      "stock_image_sha256": "2a1c2e0cd5b734a0b91b5cf6f5c931f2e0072d11f26e63894e790d41b1c8b984",
-      "stock_image_size": 67108864,
-      "platform": "prebuilt/profiles/os3_cn/platform.cpio.zst",
-      "platform_encoding": "zstd-cpio",
-      "platform_cpio_sha256": "bc247f6d0699bd59238b51264d24872278eaa4bdfe65ed924a273245984e3ed2",
-      "module_count": 244,
-      "module_vermagic": "6.6.118-android15-8-gafee0dfc1c72-4k",
-      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.305.0.WOJCNXM:user/release-keys",
-      "file_tag": "HyperOS3-CN"
-    },
-    "os4_global": {
-      "title": "HyperOS 4 Global (OS4.0.2.0.XOJMIXM)",
-      "os": "HyperOS 4",
-      "os_version": "OS4.0.2.0.XOJMIXM",
-      "region": "global",
+      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys"
+    }
+  ],
+  "profiles": {
+    "hos": {
+      "title": "HyperOS Unified (Global/CN, OS3/OS4, GKI 6.6)",
+      "os": "HyperOS",
+      "os_version": "OS4.0.2.0.XOJMIXM (Unified HyperOS 3/4 Global & CN)",
+      "region": "unified",
       "kind": "hos",
       "stock_image": "prebuilt/profiles/os4_global/vendor_boot_stock.img.zst",
       "stock_image_encoding": "zstd",
@@ -59,25 +31,7 @@
       "module_count": 247,
       "module_vermagic": "6.6.118-android15-8-gb0395fa07b32-4k",
       "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys",
-      "file_tag": "HyperOS4-Global"
-    },
-    "os4_cn": {
-      "title": "HyperOS 4 China (OS4.0.5.0.XOJCNXM)",
-      "os": "HyperOS 4",
-      "os_version": "OS4.0.5.0.XOJCNXM",
-      "region": "china",
-      "kind": "hos",
-      "stock_image": "prebuilt/profiles/os4_cn/vendor_boot_stock.img.zst",
-      "stock_image_encoding": "zstd",
-      "stock_image_sha256": "206e4f72208af36f37f8f456b5083537cbed7057d574fee22f33bb9fc2ab28a7",
-      "stock_image_size": 67108864,
-      "platform": "prebuilt/profiles/os4_cn/platform.cpio.zst",
-      "platform_encoding": "zstd-cpio",
-      "platform_cpio_sha256": "e5d7d281a71894aac05eb9a724371e717552064b3dd9a805f87577b1c3d59e2c",
-      "module_count": 247,
-      "module_vermagic": "6.6.118-android15-8-g54a15cf3acba-4k",
-      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.5.0.XOJCN:user/release-keys",
-      "file_tag": "HyperOS4-CN"
+      "file_tag": "HyperOS"
     },
     "aosp16": {
       "title": "AOSP 16 (Lunaris 3.14)",

@@ -96,7 +96,7 @@ if ($lower.EndsWith('.img')) {
         if ($name -match '^OrangeFox-rodin-(.+)-AVB-(ENABLED|DISABLED)\.img$') {
             $tag = $Matches[1]
             $avbMode = $Matches[2]
-            if ($tag -in @('HyperOS3-Global', 'HyperOS3-CN', 'HyperOS4-Global', 'HyperOS4-CN', 'AOSP16', 'AOSP17')) {
+            if ($tag -in @('HyperOS', 'HyperOS3-Global', 'HyperOS3-CN', 'HyperOS4-Global', 'HyperOS4-CN', 'AOSP16', 'AOSP17')) {
                 Ok "known profile tag: $tag"
             } else {
                 Warn "unknown profile tag: $tag; verify the target ROM/OS"

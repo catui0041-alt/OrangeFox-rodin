@@ -517,8 +517,8 @@ class SafetyTests(unittest.TestCase):
         manifest = json.loads(
             (TOOLS.parent / "prebuilt/vendor_boot_profiles.json").read_text()
         )
-        manifest["profiles"]["os4_cn"]["platform_cpio_sha256"] = (
-            manifest["profiles"]["os3_global"]["platform_cpio_sha256"]
+        manifest["profiles"]["aosp16"]["platform_cpio_sha256"] = (
+            manifest["profiles"]["hos"]["platform_cpio_sha256"]
         )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "manifest.json"
@@ -762,7 +762,7 @@ class SafetyTests(unittest.TestCase):
             self.assertIn("RODIN-SAFETY: SAFE", (td / "recovery.log").read_text())
             self.assertTrue((logs / "rodin-safety.log").exists())
 
-            image = td / "OrangeFox-rodin-HyperOS3-Global-AVB-DISABLED.img"
+            image = td / "OrangeFox-rodin-HyperOS-AVB-DISABLED.img"
             with open(image, "wb") as handle:
                 handle.truncate(67108864)
             digest = hashlib.sha256()
@@ -775,7 +775,7 @@ class SafetyTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=60)
             self.assertEqual(ok.returncode, 0, ok.stderr)
             self.assertTrue(verdict_file.read_text().startswith("SAFE:"))
-            self.assertIn("[OK] known profile tag: HyperOS3-Global",
+            self.assertIn("[OK] known profile tag: HyperOS",
                           (tmp / "rodin-safety.txt").read_text())
 
             sidecar.write_text("0" * 64 + f"  {image.name}\n")

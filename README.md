@@ -51,20 +51,23 @@ rodin ليس جهاز recovery تقليدي:
 الهاتف. لا توقّع الصورة بمفتاح: الصورة الأصلية `algorithm NONE` والعيب الحقيقي
 في التوقيع بمفتاح اختبار أن شكله مختلف (2112 بايت بدل 704).
 
-### إصدارات OrangeFox (ستة ملفات تعريف معزولة)
+### إصدارات OrangeFox (3 ملفات تعريف = 6 صور مع AVB)
 
-يدعم OrangeFox الآن ستة ملفات تعريف مثبّتة بالبصمات: HyperOS 3/4 Global/CN
-(`os3_global`, `os3_cn`, `os4_global`, `os4_cn`) و AOSP 16/17 (`aosp16` من
-Lunaris AOSP 3.14 و`aosp17` من PixelOS 17.0). لكل ملف تعريف نسختا AVB
-(مفعّلة/معطّلة)، وتصدر كل صورة كملف منفصل في GitHub Release بلا أي ZIP جامع،
-وأسماؤها تحمل `rodin` ووسمًا واضحًا مثل:
-`OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img`،
-`OrangeFox-rodin-HyperOS4-CN-AVB-DISABLED.img`،
+يدعم OrangeFox الآن 3 ملفات تعريف مثبّتة بالبصمات:
+- `hos`: نسخة HyperOS موحدة تغطي HyperOS 3/4 Global وChina على أنوية Android 15 GKI 6.6 (مبنية على خط الأساس ذي 247 وحدة).
+- `aosp16`: نسخة منفصلة لـ AOSP 16 (Lunaris AOSP 3.14).
+- `aosp17`: نسخة منفصلة لـ AOSP 17 (PixelOS 17.0).
+
+لكل ملف تعريف نسختا AVB (مفعّلة/معطّلة)، أي **6 صور إجمالًا** تصدر كملفات منفصلة في GitHub Release بلا أي ZIP جامع:
+`OrangeFox-rodin-HyperOS-AVB-ENABLED.img`،
+`OrangeFox-rodin-HyperOS-AVB-DISABLED.img`،
 `OrangeFox-rodin-AOSP16-AVB-ENABLED.img`،
+`OrangeFox-rodin-AOSP16-AVB-DISABLED.img`،
+`OrangeFox-rodin-AOSP17-AVB-ENABLED.img`،
 `OrangeFox-rodin-AOSP17-AVB-DISABLED.img`.
-لا تُخلط أبدًا منصات HyperOS مع AOSP أو منطقة مع أخرى أو OS3 مع OS4. طريقة
+لا تُخلط أبدًا منصات HyperOS مع AOSP. طريقة
 `import-aosp-vendor-boot.sh` القديمة تبقى لاستيراد روم AOSP جديد فقط، ومدخلات
-aosp16/aosp17 مثبّتة في `prebuilt/profiles/`.
+`aosp16`/`aosp17` مثبّتة في `prebuilt/profiles/`.
 
 ## المحتويات
 
@@ -84,7 +87,7 @@ device/xiaomi/rodin/
     ├── vendor_ramdisk.py       فكّ lz4 + قراءة cpio ببايثون خالص (بدون tools)
     ├── collect-blobs.sh        جمع الـ blobs + الوحدات (+ --check)
     ├── import-aosp-vendor-boot.sh  استيراد platform الـ AOSP + bootconfig من روم
-    ├── vendor_boot_profiles.py التحقق من ستة ملفات تعريف معزولة
+    ├── vendor_boot_profiles.py التحقق من ملفات التعريف (hos وaosp16 وaosp17)
     ├── make-vendor-boot.sh     المسار القديم (HOS/AOSP × AVB) + حماية الحجم
     └── make-orangefox-vendor-boot.sh  تجميع vendor_boot لـ OrangeFox
 .github/workflows/pbrp-build.yml      البناء السحابي لـ PBRP
@@ -157,7 +160,7 @@ mka vendorbootimage avbtool
 bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh
 ```
 
-الناتج لكل ملف تعريف مثل `OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img`
+الناتج لكل ملف تعريف مثل `OrangeFox-rodin-HyperOS-AVB-ENABLED.img`
 أو `OrangeFox-rodin-AOSP17-AVB-DISABLED.img` يحتفظ بـ platform الفلاشة
 الأصلية و DTB/الغلاف الخاص بملف التعريف، ويستبدل جزئية الـ recovery فقط.
 تُنشر الصور كملفات مستقلة (`.img` و`.img.sha256` وملفات الفحص والتقرير) في

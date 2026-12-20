@@ -39,9 +39,9 @@
 #                                                           [--keep-work]
 #                                                           [--skip-elf-verify]
 #
-# Default profile: os3_global (kept for local backwards compatibility).
+# Default profile: hos (unified HyperOS 3/4 Global & CN, GKI 6.6 baseline).
 # Outputs per profile: OrangeFox-rodin-<file_tag>-AVB-{ENABLED,DISABLED}.img
-# (for example OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img),
+# (for example OrangeFox-rodin-HyperOS-AVB-ENABLED.img),
 # per-image .sha256, RODIN-ORANGEFOX-SHA256SUMS.txt,
 # RODIN-ORANGEFOX-OUTPUTS.tsv and RODIN-ORANGEFOX-BUILD.md.
 #
@@ -65,7 +65,7 @@ OUT="${OUT_DIR:-${TOP_DIR}/out}"
 PRODUCT_OUT="${ANDROID_PRODUCT_OUT:-${OUT}/target/product/rodin}"
 RECOVERY_ROOT="${RECOVERY_ROOT:-${PRODUCT_OUT}/recovery/root}"
 OUT_DIR_IMAGES="${PRODUCT_OUT}"
-PROFILE_SELECTION="os3_global"
+PROFILE_SELECTION="hos"
 SIGN=1
 STRIP_AVB_FSTAB=0
 BOTH_AVB=0

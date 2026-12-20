@@ -23,20 +23,21 @@ identity** and must never be used to guess a profile's footer.
 
 | Profile | Firmware | Stock `vendor_boot` SHA-256 | Platform CPIO SHA-256 | Modules / vermagic |
 |---|---|---|---|---|
-| `os3_global` | HyperOS 3 Global `OS3.0.302.0.WOJMIXM` | `d69219243c3a779b4d8520326bf5ca9548aced2b8b2005d6f45d873c9aa85f60` | `f10037083cb6fa3ee76c795a3dff33b6fcd64bb61cc293c4e8b9aad887f2403b` | 244 / `6.6.118-android15-8-g461cf67b3067-4k` |
-| `os3_cn` | HyperOS 3 China `OS3.0.305.0.WOJCNXM` | `2a1c2e0cd5b734a0b91b5cf6f5c931f2e0072d11f26e63894e790d41b1c8b984` | `bc247f6d0699bd59238b51264d24872278eaa4bdfe65ed924a273245984e3ed2` | 244 / `6.6.118-android15-8-gafee0dfc1c72-4k` |
-| `os4_global` | HyperOS 4 Global `OS4.0.2.0.XOJMIXM` | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | `4d4269ce018c1da12d082453c0fe52391d70ccb05326ad88cddf5eda9baf3a69` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
-| `os4_cn` | HyperOS 4 China `OS4.0.5.0.XOJCNXM` | `206e4f72208af36f37f8f456b5083537cbed7057d574fee22f33bb9fc2ab28a7` | `e5d7d281a71894aac05eb9a724371e717552064b3dd9a805f87577b1c3d59e2c` | 247 / `6.6.118-android15-8-g54a15cf3acba-4k` |
+| `hos` | HyperOS Unified (OS3/OS4 Global & CN, backed by `OS4.0.2.0.XOJMIXM`) | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | `4d4269ce018c1da12d082453c0fe52391d70ccb05326ad88cddf5eda9baf3a69` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
 | `aosp16` | AOSP 16 Lunaris 3.14 (`Lunaris-AOSP-3.14-20261209`) | `034e82bac386d20236956d31f3bbde13dc119590b0f75bf1f42a7d5395c8bb0f` | `e059d749c2aa71b42c1ce3ea852ee80ef521859f572fdf53c7cec6ffd15c8240` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
 | `aosp17` | AOSP 17 PixelOS 17.0 (`PixelOS_rodin-17.0-20261123`) | `157ff359628faaa85b40bbea7d3a636bcb6464fe503d275c4d526e42ec48dd65` | `85edbb110949851d1c8127dc88657ca65c948a3cf7325ba14098c99c9aec8670` | 226 / mixed (`6.6.143-android15-8-ge6c23f621ca6-4k`: 225, `6.6.162-android15-8-g824580839cbc-dirty-4k`: 1) |
 
-Exact stock AVB footer fingerprints (raw footer bytes, checked against each
-stock image):
+The unified `hos` profile uses the 247-module `os4_global` baseline (a strict
+superset of OS3's 244 modules, sharing identical `fstab.mt6899` and wrapped DTB
+across all four HyperOS dumps) so a single HyperOS recovery image serves Global
+and China across compatible Android 15 6.6 GKI kernels. Legacy `os3_global`,
+`os3_cn` and `os4_cn` inputs remain archived on disk for rollback and historical
+checks.
 
-* `os3_global` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys`
-* `os3_cn` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.305.0.WOJCNXM:user/release-keys`
-* `os4_global` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys` (the stock footer literally says `XOJMI`, not `XOJMIXM`)
-* `os4_cn` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.5.0.XOJCN:user/release-keys` (the stock footer literally says `XOJCN`, not `XOJCNXM`)
+Exact stock AVB footer fingerprints (raw footer bytes, checked against each
+profile's baseline image):
+
+* `hos` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys` (the stock footer literally says `XOJMI`, not `XOJMIXM`)
 * `aosp16` — `Xiaomi/lineage_rodin/rodin:16/BP4A.251205.006/eng.androi:user/release-keys`
 * `aosp17` — `POCO/custom_rodin/rodin:17/CP2A.260605.016/eng.naokos:userdebug/release-keys`
 
@@ -88,21 +89,18 @@ python3 device/xiaomi/rodin/tools/vendor_boot_profiles.py check-manifest
 
 ### Building and outputs
 
-`tools/make-orangefox-vendor-boot.sh` defaults to `--profile os3_global` for
-backward compatibility and accepts `--profile <name>` or `--profile all`. Each
-output name carries `rodin` and its short `file_tag` so files can never be
-mistaken for another device, region or OS:
+`tools/make-orangefox-vendor-boot.sh` defaults to `--profile hos` and accepts
+`--profile <name>` or `--profile all`. With AVB enabled and disabled variants,
+`--profile all` publishes **6 images**:
 
 ```
-OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img
-OrangeFox-rodin-HyperOS3-Global-AVB-DISABLED.img
-OrangeFox-rodin-HyperOS3-CN-AVB-ENABLED.img
-OrangeFox-rodin-HyperOS4-Global-AVB-ENABLED.img
-OrangeFox-rodin-HyperOS4-CN-AVB-ENABLED.img
+OrangeFox-rodin-HyperOS-AVB-ENABLED.img
+OrangeFox-rodin-HyperOS-AVB-DISABLED.img
 OrangeFox-rodin-AOSP16-AVB-ENABLED.img
+OrangeFox-rodin-AOSP16-AVB-DISABLED.img
 OrangeFox-rodin-AOSP17-AVB-ENABLED.img
+OrangeFox-rodin-AOSP17-AVB-DISABLED.img
 ```
-(each profile has both `AVB-ENABLED` and `AVB-DISABLED` variants)
 
 * `AVB-ENABLED` keeps that profile's stock platform CPIO, stock bootconfig, the
   disposable patched stock DTB and an unsigned AVB hash footer carrying that

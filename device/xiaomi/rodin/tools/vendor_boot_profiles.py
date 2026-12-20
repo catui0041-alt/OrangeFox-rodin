@@ -521,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="command", required=True)
     p_list = sub.add_parser("list-profiles", help="resolve a --profile selection")
-    p_list.add_argument("--selection", default="os3_global")
+    p_list.add_argument("--selection", default="hos")
     p_list.add_argument("--device-dir", default=str(DEVICE_DIR))
     p_list.add_argument("--manifest", default=str(MANIFEST_PATH))
     p_prep = sub.add_parser("prepare", help="validate and materialize one profile")
@@ -619,9 +619,15 @@ def main(argv: list[str] | None = None) -> int:
             fingerprint = vbt.avb_property(
                 str(src), "com.android.build.vendor_boot.fingerprint"
             )
-            for pid, profile in manifest["profiles"].items():
-                if profile.get("kind") != "hos":
-                    continue
+            hos_baselines = [
+                (pid, profile)
+                for pid, profile in manifest["profiles"].items()
+                if profile.get("kind") == "hos"
+            ] + [
+                (entry["id"], entry)
+                for entry in manifest.get("legacy_hos_baselines", [])
+            ]
+            for pid, profile in hos_baselines:
                 if profile.get("stock_image_sha256") == sha:
                     raise ProfileError(
                         f"{src}: this is the {pid} HyperOS stock image, not an AOSP ROM vendor_boot"

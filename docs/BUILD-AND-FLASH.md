@@ -73,25 +73,27 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 > بعد نجاح البناء كاملاً. السكربتات التنفيذية محفوظة بـ mode 100755 في
 > الفهرسه (`bash tools/verify-tree.sh` يفحص ذلك).
 
-## 3.5) صور OrangeFox الحالية (ستة ملفات تعريف)
+## 3.5) صور OrangeFox الحالية (3 ملفات تعريف = 6 صور)
 
-يعتمد OrangeFox على `prebuilt/vendor_boot_profiles.json` ويبني ستة ملفات تعريف
-معزولة: `os3_global` و`os3_cn` و`os4_global` و`os4_cn` و`aosp16` (Lunaris AOSP
-3.14) و`aosp17` (PixelOS 17.0). أسماء الصور المنشورة في GitHub Release كملفات
-مستقلة (بلا أي ZIP) تكون:
+يعتمد OrangeFox على `prebuilt/vendor_boot_profiles.json` ويبني ثلاثة ملفات تعريف:
+- `hos`: نسخة HyperOS موحدة (Global وChina، HyperOS 3/4، أنوية Android 15 GKI 6.6، مبنية على خط الأساس ذي 247 وحدة).
+- `aosp16`: AOSP 16 (Lunaris AOSP 3.14).
+- `aosp17`: AOSP 17 (PixelOS 17.0).
+
+أسماء الصور المنشورة في GitHub Release كملفات مستقلة (بلا أي ZIP) تكون:
 
 | الصورة | متى تُستعمل |
 |---|---|
-| `OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img` | HyperOS 3 Global `OS3.0.302.0.WOJMIXM` |
-| `OrangeFox-rodin-HyperOS3-CN-AVB-ENABLED.img` | HyperOS 3 China `OS3.0.305.0.WOJCNXM` |
-| `OrangeFox-rodin-HyperOS4-Global-AVB-ENABLED.img` | HyperOS 4 Global `OS4.0.2.0.XOJMIXM` |
-| `OrangeFox-rodin-HyperOS4-CN-AVB-ENABLED.img` | HyperOS 4 China `OS4.0.5.0.XOJCNXM` |
-| `OrangeFox-rodin-AOSP16-AVB-ENABLED.img` | AOSP 16 (Lunaris AOSP 3.14) |
-| `OrangeFox-rodin-AOSP17-AVB-ENABLED.img` | AOSP 17 (PixelOS 17.0) |
+| `OrangeFox-rodin-HyperOS-AVB-ENABLED.img` | HyperOS 3/4 Global وChina (AVB مفعّل) |
+| `OrangeFox-rodin-HyperOS-AVB-DISABLED.img` | HyperOS 3/4 Global وChina (AVB معطّل) |
+| `OrangeFox-rodin-AOSP16-AVB-ENABLED.img` | AOSP 16 (Lunaris AOSP 3.14) (AVB مفعّل) |
+| `OrangeFox-rodin-AOSP16-AVB-DISABLED.img` | AOSP 16 (Lunaris AOSP 3.14) (AVB معطّل) |
+| `OrangeFox-rodin-AOSP17-AVB-ENABLED.img` | AOSP 17 (PixelOS 17.0) (AVB مفعّل) |
+| `OrangeFox-rodin-AOSP17-AVB-DISABLED.img` | AOSP 17 (PixelOS 17.0) (AVB معطّل) |
 
-ولكل ملف تعريف نسخة `AVB-DISABLED` مقابلة تزيل `avb`/`avb_keys` من first-stage
-fstab فقط دون كتابة أي تجاوز في bootconfig. تنشر CI كل `.img` مع `.sha256`
-الخاص به وملفات `RODIN-ORANGEFOX-SHA256SUMS.txt` و`RODIN-ORANGEFOX-OUTPUTS.tsv`
+نسخ `AVB-DISABLED` تزيل `avb`/`avb_keys` من first-stage fstab فقط دون كتابة أي
+تجاوز في bootconfig. تنشر CI كل `.img` مع `.sha256` الخاص به وملفات
+`RODIN-ORANGEFOX-SHA256SUMS.txt` و`RODIN-ORANGEFOX-OUTPUTS.tsv`
 و`RODIN-ORANGEFOX-BUILD.md` و`build-info.md` كأصول Release منفصلة، كي ينزّل
 المستخدم صورته فقط. صور AOSP تحتفظ بمنصتها وbootconfig وDTB الخام (FDT غير
 ملفوف) وبصمة AVB الخاصة بكل روم، ولا تستخدم أي جزء من HyperOS.
@@ -101,7 +103,7 @@ fstab فقط دون كتابة أي تجاوز في bootconfig. تنشر CI كل
 > بالترتيب وملف الاسترجاع يحجب ملف الفيرموير — وهو سبب التوقف عند لوجو POCO.
 
 خيارات `make-orangefox-vendor-boot.sh`: `--profile <id>|all` (الافتراضي
-`os3_global`)، `--out-dir`، `--both-avb`، `--no-avb --strip-avb-fstab`.
+`hos`)، `--out-dir`، `--both-avb`، `--no-avb --strip-avb-fstab`.
 وصورة `vendor_boot-rodin-HOS/AOSP-*` تخص المسار القديم `make-vendor-boot.sh`
 فقط.
 
@@ -112,7 +114,7 @@ fstab فقط دون كتابة أي تجاوز في bootconfig. تنشر CI كل
 adb reboot bootloader
 fastboot getvar current-slot
 fastboot getvar partition-size:vendor_boot     # يجب أن يطبع 0x4000000 (64 MiB)
-fastboot flash vendor_boot_a OrangeFox-rodin-HyperOS3-Global-AVB-ENABLED.img
+fastboot flash vendor_boot_a OrangeFox-rodin-HyperOS-AVB-ENABLED.img
 fastboot reboot recovery
 ```
 

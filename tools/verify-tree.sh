@@ -632,16 +632,13 @@ if python3 - "${DEVICE_DIR}/prebuilt/vendor_boot_profiles.json" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 p = data["profiles"]
-expected = {"os3_global", "os3_cn", "os4_global", "os4_cn", "aosp16", "aosp17"}
+expected = {"hos", "aosp16", "aosp17"}
 assert set(p) == expected, sorted(p)
-tags = {"os3_global": "HyperOS3-Global", "os3_cn": "HyperOS3-CN",
-        "os4_global": "HyperOS4-Global", "os4_cn": "HyperOS4-CN",
-        "aosp16": "AOSP16", "aosp17": "AOSP17"}
-for name in ("os3_global", "os3_cn", "os4_global", "os4_cn"):
-    assert p[name]["kind"] == "hos", name
-    assert p[name]["module_count"] in (244, 247), name
-    assert p[name]["file_tag"] == tags[name], name
-    assert p[name]["avb_fingerprint"], name
+tags = {"hos": "HyperOS", "aosp16": "AOSP16", "aosp17": "AOSP17"}
+assert p["hos"]["kind"] == "hos"
+assert p["hos"]["module_count"] == 247
+assert p["hos"]["file_tag"] == tags["hos"]
+assert p["hos"]["avb_fingerprint"]
 assert not any(x.get("optional") for x in p.values())
 for name, count in (("aosp16", 247), ("aosp17", 226)):
     a = p[name]
@@ -649,13 +646,13 @@ for name, count in (("aosp16", 247), ("aosp17", 226)):
     assert a["file_tag"] == tags[name], name
     assert a["bootconfig"] == f"prebuilt/profiles/{name}/bootconfig", name
     assert a["platform"].startswith(f"prebuilt/profiles/{name}/"), name
-    assert a["platform"] != p["os3_global"]["platform"], name
+    assert a["platform"] != p["hos"]["platform"], name
     assert a["module_count"] == count, name
     assert a["avb_fingerprint"], name
 assert p["aosp17"]["module_vermagic"] is None
 PY
 then
-    pass "the profile manifest declares four HyperOS and two AOSP profiles with distinct file tags"
+    pass "the profile manifest declares one unified HyperOS and two AOSP profiles with distinct file tags"
 else
     fail "the profile manifest is missing a required profile, file tag or pinned baseline"
 fi
