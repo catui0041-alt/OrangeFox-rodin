@@ -292,6 +292,24 @@ def patch_wrapped_dtb(data: bytes) -> tuple[bytes, dict]:
     return bytes(out), info
 
 
+def patch_raw_fdt_if_present(data: bytes) -> tuple[bytes, dict]:
+    """Validate a raw FDT and remove xHCI mediatek,usb-offload if present."""
+    if len(data) < 40 or _u32(data, 0) != FDT_MAGIC:
+        raise DtbPatchError("raw DTB does not start with FDT magic 0x%08x" % FDT_MAGIC)
+    try:
+        new_inner, info = _fdt_parse(data, remove_offload=True)
+    except DtbPatchError as exc:
+        if "found 0" in str(exc):
+            _validate_patched_inner(data)
+            return data, {
+                "target_path": "/" + "/".join(OFFLOAD_NODE),
+                "removed_property_bytes": 0,
+            }
+        raise
+    _validate_patched_inner(new_inner)
+    return new_inner, info
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("input", help="MTK-wrapped stock DTB blob")

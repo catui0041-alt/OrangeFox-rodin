@@ -352,7 +352,10 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
             raise ProfileError(
                 f"{profile_id}: AOSP stock DTB is not a raw FDT (magic {stock.dtb_blob[:4].hex()})"
             )
-        patched = stock.dtb_blob
+        try:
+            patched, _patch_info = pdtb.patch_raw_fdt_if_present(stock.dtb_blob)
+        except pdtb.DtbPatchError as exc:
+            raise ProfileError(f"{profile_id}: cannot patch AOSP raw FDT: {exc}") from exc
     dtb_patched.write_bytes(patched)
 
     # Bootconfig: HOS stock images carry none; AOSP carries its own imported file.
@@ -476,7 +479,11 @@ def verify_image(profile_id: str, image_path: Path | str, variant: str,
         if out.bootconfig_size != len(expected_bootconfig) or got_bootconfig != expected_bootconfig:
             raise ProfileError("image bootconfig does not match the profile's stock bootconfig")
         plat = out.ramdisks[0]["data"]
-        if plat[:4] == b"\x28\xb5\x2f\xfd":
+        if prepared["kind"] == "aosp":
+            if plat[:4] != b"\x02\x21\x4c\x18":
+                raise ProfileError("AOSP platform fragment must be LZ4 legacy")
+            plat_cpio = _run(["lz4", "-d", "-c", "-"], input_bytes=plat)
+        elif plat[:4] == b"\x28\xb5\x2f\xfd":
             plat_cpio = _run(["zstd", "-d", "-c"], input_bytes=plat)
         else:
             plat_cpio = _run(["lz4", "-d", "-c", "-"], input_bytes=plat)

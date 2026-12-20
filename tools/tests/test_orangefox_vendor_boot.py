@@ -296,8 +296,9 @@ class OrangeFoxPackerTests(unittest.TestCase):
             prepared = vbp.prepare_profile("aosp16", tmp)
             stock = vbt.VendorBoot(prepared["stock_path"])
             out = vbt.VendorBoot(str(image))
-            self.assertEqual(out.dtb_blob, stock.dtb_blob)
+            self.assertEqual(out.ramdisks[0]["data"][:4], b"\x02\x21\x4c\x18")
             self.assertEqual(out.dtb_blob[:4], b"\xd0\x0d\xfe\xed")
+            self.assertEqual(len(stock.dtb_blob) - len(out.dtb_blob), 16)
             self.assertEqual(out.bootconfig_size, 149)
             self.assertIn(b"androidboot.hypervisor.version=GenieZone",
                           out.raw[out.bootconfig_start:out.bootconfig_start + out.bootconfig_size])
@@ -307,6 +308,10 @@ class OrangeFoxPackerTests(unittest.TestCase):
             self.assertEqual(prepared17["module_vermagic"], "")
             self.assertEqual(sorted(prepared17["observed_vermagics"].values()), [1, 225])
             self.assertEqual(prepared17["bootconfig_bytes"], 28)
+            stock17 = vbt.VendorBoot(prepared17["stock_path"])
+            patched17_dtb = Path(prepared17["dtb_patched_path"]).read_bytes()
+            self.assertEqual(patched17_dtb, stock17.dtb_blob)
+            self.assertEqual(len(patched17_dtb), 447811)
 
     def test_refuses_a_recovery_root_without_essentials(self) -> None:
         (self.root / "system/bin/adbd").unlink()

@@ -212,7 +212,8 @@ emit_variant() {
     local strip_flag="$2"
     local label="$([[ "${sign_flag}" == "1" ]] && echo ENABLED || echo DISABLED)"
     local cpio_in="${P_SANITIZED_CPIO}"
-    local plat_zst="${WORK}/platform-${PID}-${label}.zst"
+    local plat_blob
+    local plat_codec
     local out_tmp="${WORK}/vendor_boot-${PID}-${label}.img"
 
     if [[ "${strip_flag}" == "1" ]]; then
@@ -222,10 +223,18 @@ emit_variant() {
             || die "${PID}: failed to strip first-stage AVB flags"
     fi
 
-    zstd -19 -T1 -q -f "${cpio_in}" -o "${plat_zst}"
+    if [[ "${P_KIND}" == "aosp" ]]; then
+        plat_blob="${WORK}/platform-${PID}-${label}.lz4"
+        plat_codec="LZ4 legacy"
+        lz4 -l -12 --favor-decSpeed -f "${cpio_in}" "${plat_blob}" >/dev/null
+    else
+        plat_blob="${WORK}/platform-${PID}-${label}.zst"
+        plat_codec="zstd -19"
+        zstd -19 -T1 -q -f "${cpio_in}" -o "${plat_blob}"
+    fi
     local plat_size
-    plat_size="$(stat -c %s "${plat_zst}")"
-    printf '   platform fragment (AVB-%s): %s bytes (zstd -19)\n' "${label}" "${plat_size}"
+    plat_size="$(stat -c %s "${plat_blob}")"
+    printf '   platform fragment (AVB-%s): %s bytes (%s)\n' "${label}" "${plat_size}" "${plat_codec}"
 
     local combined=$((plat_size + RECOVERY_SIZE))
     printf '   combined vendor ramdisk: %s bytes (limit %s)\n' "${combined}" "${COMBINED_RAMDISK_LIMIT}"
@@ -239,7 +248,7 @@ emit_variant() {
         "the recovery fragment is ${RECOVERY_SIZE} bytes but only ${budget} fit in vendor_boot for ${PID}"
 
     echo "== ${PID}: repacking vendor_boot (AVB-${label})"
-    local args=(--platform "${plat_zst}" --recovery "${WORK}/recovery.lz4" \
+    local args=(--platform "${plat_blob}" --recovery "${WORK}/recovery.lz4" \
                 --dtb "${P_DTB}" --size "${PARTITION_SIZE}" --strip-vbmeta)
     if [[ "${sign_flag}" == "1" ]]; then args+=(--no-pad); fi
     if [[ "${P_BOOTCONFIG_BYTES}" -gt 0 ]]; then
