@@ -17,6 +17,12 @@ First-stage fstab:
 Android 17's `first_stage_ramdisk/system/{bin,lib64}` (linker64/libc/fsck.f2fs)
 is intentionally omitted so HyperOS/AOSP 16 `init_boot` never hits a bionic
 version mismatch and the combined zstd ramdisk stays well under 62 MB.
+
+For the `6.6.118` directory, the two `panel-o10` display modules are taken from
+the AOSP 16 platform when supplied: they share the same 6.6.118 vermagic and
+module layout with AOSP display patches, preventing display flicker on custom
+AOSP kernels (e.g. 6.6.144-Yuki) that fall back to the alphabetically first
+`/lib/modules/6.6*` directory.
 """
 
 from __future__ import annotations
@@ -100,12 +106,31 @@ def _index_cpio(cpio_bytes: bytes) -> dict[str, bytes]:
     return indexed
 
 
+AOSP16_PANEL_MODULES = (
+    "lib/modules/panel-o10-36-02-0b-dsc-vdo.ko",
+    "lib/modules/panel-o10-42-02-0a-dsc-vdo.ko",
+)
+
+
 def build_universal_platform_cpio(
-    hos_cpio: bytes, aosp17_cpio: bytes
+    hos_cpio: bytes, aosp17_cpio: bytes, aosp16_cpio: bytes | None = None
 ) -> tuple[bytes, dict[str, object]]:
     """Synthesize the deterministic universal multi-kernel platform CPIO."""
     hos_files = _index_cpio(hos_cpio)
     aosp17_files = _index_cpio(aosp17_cpio)
+    panel_modules_source = "hos"
+    if aosp16_cpio is not None:
+        # Custom Android 15/16/17 kernels (e.g. 6.6.144-Yuki) do not match an
+        # exact directory name, so first_stage_init sorts /lib/modules/6.6*
+        # alphabetically and picks 6.6.118. Use the AOSP-patched panel-o10
+        # drivers (same 6.6.118 vermagic, 11-byte .text patch) so custom AOSP
+        # kernels do not load unpatched HyperOS panel modules and flicker.
+        aosp16_files = _index_cpio(aosp16_cpio)
+        for panel_mod in AOSP16_PANEL_MODULES:
+            if panel_mod not in aosp16_files:
+                raise ValueError(f"AOSP16 platform CPIO missing {panel_mod}")
+            hos_files[panel_mod] = aosp16_files[panel_mod]
+        panel_modules_source = "aosp16"
 
     if FSTAB_HOS_PATH not in hos_files:
         raise ValueError(f"HyperOS platform CPIO missing {FSTAB_HOS_PATH}")
@@ -200,6 +225,7 @@ def build_universal_platform_cpio(
         "counts": counts,
         "bytes": len(result),
         "entries": len(built),
+        "panel_modules_source": panel_modules_source,
     }
 
 
@@ -207,16 +233,24 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("hos_cpio", help="Uncompressed HyperOS platform CPIO")
     ap.add_argument("aosp17_cpio", help="Uncompressed AOSP 17 platform CPIO")
+    ap.add_argument(
+        "--aosp16",
+        dest="aosp16_cpio",
+        metavar="CPIO",
+        help="Optional uncompressed AOSP 16 platform CPIO; supplies the patched panel-o10 modules",
+    )
     ap.add_argument("output_cpio", help="Output universal platform CPIO path")
     args = ap.parse_args(argv)
 
     hos_bytes = Path(args.hos_cpio).read_bytes()
     aosp17_bytes = Path(args.aosp17_cpio).read_bytes()
-    result, stats = build_universal_platform_cpio(hos_bytes, aosp17_bytes)
+    aosp16_bytes = Path(args.aosp16_cpio).read_bytes() if args.aosp16_cpio else None
+    result, stats = build_universal_platform_cpio(hos_bytes, aosp17_bytes, aosp16_bytes)
     Path(args.output_cpio).write_bytes(result)
     print(
         f"built universal platform CPIO: {stats['modules']} modules "
-        f"({stats['counts']}), {stats['bytes']} bytes"
+        f"({stats['counts']}), panel modules from {stats['panel_modules_source']}, "
+        f"{stats['bytes']} bytes"
     )
     return 0
 

@@ -73,9 +73,10 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 > بعد نجاح البناء كاملاً. السكربتات التنفيذية محفوظة بـ mode 100755 في
 > الفهرسه (`bash tools/verify-tree.sh` يفحص ذلك).
 
-## 3.5) صور OrangeFox الحالية (3 ملفات تعريف = 6 صور)
+## 3.5) صور OrangeFox الحالية (4 ملفات تعريف = 8 صور)
 
-يعتمد OrangeFox على `prebuilt/vendor_boot_profiles.json` ويبني ثلاثة ملفات تعريف:
+يعتمد OrangeFox على `prebuilt/vendor_boot_profiles.json` ويبني أربعة ملفات تعريف:
+- `universal`: نسخة شاملة (HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS، GKI 6.6) تجمع وحدات `6.6.118` و`6.6.143` مع وحدتي `panel-o10` المصححتين من AOSP 16.
 - `hos`: نسخة HyperOS موحدة (Global وChina، HyperOS 3/4، أنوية Android 15 GKI 6.6، مبنية على خط الأساس ذي 247 وحدة).
 - `aosp16`: AOSP 16 (Lunaris AOSP 3.14).
 - `aosp17`: AOSP 17 (PixelOS 17.0).
@@ -84,6 +85,8 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 
 | الصورة | متى تُستعمل |
 |---|---|
+| `OrangeFox-rodin-Universal-AVB-ENABLED.img` | HyperOS 3/4 وAOSP 16/17 وrexprjkt OSS على GKI 6.6 (AVB مفعّل) |
+| `OrangeFox-rodin-Universal-AVB-DISABLED.img` | HyperOS 3/4 وAOSP 16/17 وrexprjkt OSS على GKI 6.6 (AVB معطّل) |
 | `OrangeFox-rodin-HyperOS-AVB-ENABLED.img` | HyperOS 3/4 Global وChina (AVB مفعّل) |
 | `OrangeFox-rodin-HyperOS-AVB-DISABLED.img` | HyperOS 3/4 Global وChina (AVB معطّل) |
 | `OrangeFox-rodin-AOSP16-AVB-ENABLED.img` | AOSP 16 (Lunaris AOSP 3.14) (AVB مفعّل) |

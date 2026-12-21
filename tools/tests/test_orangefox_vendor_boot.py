@@ -354,6 +354,28 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertNotIn(b"/lib/modules/", files[hos_dir + "modules.dep"])
         self.assertNotIn(b"/lib/modules/", files[a17_dir + "modules.dep"])
 
+        def modules_of(profile: str) -> dict[str, bytes]:
+            raw = subprocess.check_output(
+                ["zstd", "-d", "-q", "-c",
+                 str(DEVICE / f"prebuilt/profiles/{profile}/platform.cpio.zst")]
+            )
+            return {
+                n.removeprefix("./"): raw[o:o + s]
+                for n, m, o, s in vr.cpio_entries(raw)
+                if (m & 0o170000) == 0o100000
+            }
+
+        hos_modules = modules_of("os4_global")
+        aosp16_modules = modules_of("aosp16")
+        for panel_name in (
+            "panel-o10-36-02-0b-dsc-vdo.ko",
+            "panel-o10-42-02-0a-dsc-vdo.ko",
+        ):
+            src_name = f"lib/modules/{panel_name}"
+            output_module = files[hos_dir + panel_name]
+            self.assertEqual(output_module, aosp16_modules[src_name])
+            self.assertNotEqual(output_module, hos_modules[src_name])
+
     def test_refuses_a_recovery_root_without_essentials(self) -> None:
         (self.root / "system/bin/adbd").unlink()
         result = self.run_script("--no-avb")

@@ -23,6 +23,7 @@ identity** and must never be used to guess a profile's footer.
 
 | Profile | Firmware | Stock `vendor_boot` SHA-256 | Platform CPIO SHA-256 | Modules / vermagic |
 |---|---|---|---|---|
+| `universal` | Universal All-in-One (HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS, GKI 6.6) | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | synthesized from `hos` + `aosp16` + `aosp17` | 473 / mixed (`6.6.118`: 247, `6.6.143`: 226) |
 | `hos` | HyperOS Unified (OS3/OS4 Global & CN, backed by `OS4.0.2.0.XOJMIXM`) | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | `4d4269ce018c1da12d082453c0fe52391d70ccb05326ad88cddf5eda9baf3a69` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
 | `aosp16` | AOSP 16 Lunaris 3.14 (`Lunaris-AOSP-3.14-20261209`) | `034e82bac386d20236956d31f3bbde13dc119590b0f75bf1f42a7d5395c8bb0f` | `e059d749c2aa71b42c1ce3ea852ee80ef521859f572fdf53c7cec6ffd15c8240` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
 | `aosp17` | AOSP 17 PixelOS 17.0 (`PixelOS_rodin-17.0-20261123`) | `157ff359628faaa85b40bbea7d3a636bcb6464fe503d275c4d526e42ec48dd65` | `85edbb110949851d1c8127dc88657ca65c948a3cf7325ba14098c99c9aec8670` | 226 / mixed (`6.6.143-android15-8-ge6c23f621ca6-4k`: 225, `6.6.162-android15-8-g824580839cbc-dirty-4k`: 1) |
@@ -91,9 +92,11 @@ python3 device/xiaomi/rodin/tools/vendor_boot_profiles.py check-manifest
 
 `tools/make-orangefox-vendor-boot.sh` defaults to `--profile hos` and accepts
 `--profile <name>` or `--profile all`. With AVB enabled and disabled variants,
-`--profile all` publishes **6 images**:
+`--profile all` publishes **8 images**:
 
 ```
+OrangeFox-rodin-Universal-AVB-ENABLED.img
+OrangeFox-rodin-Universal-AVB-DISABLED.img
 OrangeFox-rodin-HyperOS-AVB-ENABLED.img
 OrangeFox-rodin-HyperOS-AVB-DISABLED.img
 OrangeFox-rodin-AOSP16-AVB-ENABLED.img
@@ -101,6 +104,14 @@ OrangeFox-rodin-AOSP16-AVB-DISABLED.img
 OrangeFox-rodin-AOSP17-AVB-ENABLED.img
 OrangeFox-rodin-AOSP17-AVB-DISABLED.img
 ```
+
+The `universal` profile synthesizes one platform CPIO from `hos` + `aosp16` +
+`aosp17`: it stores the 247 HyperOS and 226 AOSP 17 modules under their own
+`/lib/modules/<release>/` directories, emits the superset fstab on both lookup
+paths, and uses the AOSP 16 `panel-o10-36-02-0b-dsc-vdo.ko` and
+`panel-o10-42-02-0a-dsc-vdo.ko` bytes in the `6.6.118` directory so custom AOSP
+kernels that fall back to that directory do not load unpatched HyperOS display
+modules and flicker.
 
 * `AVB-ENABLED` keeps that profile's stock platform CPIO, stock bootconfig, the
   disposable patched stock DTB and an unsigned AVB hash footer carrying that

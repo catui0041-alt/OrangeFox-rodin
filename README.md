@@ -51,14 +51,17 @@ rodin ليس جهاز recovery تقليدي:
 الهاتف. لا توقّع الصورة بمفتاح: الصورة الأصلية `algorithm NONE` والعيب الحقيقي
 في التوقيع بمفتاح اختبار أن شكله مختلف (2112 بايت بدل 704).
 
-### إصدارات OrangeFox (3 ملفات تعريف = 6 صور مع AVB)
+### إصدارات OrangeFox (4 ملفات تعريف = 8 صور مع AVB)
 
-يدعم OrangeFox الآن 3 ملفات تعريف مثبّتة بالبصمات:
+يدعم OrangeFox الآن 4 ملفات تعريف مثبّتة بالبصمات:
+- `universal`: نسخة شاملة تجمع وحدات HyperOS 3/4 (`6.6.118`) وAOSP 16/17 (`6.6.143`) في منصة واحدة، مع وحدتي `panel-o10` المصححتين من AOSP 16 لمجلد `6.6.118`، وتغطي HyperOS 3/4 وAOSP 16/17 وrexprjkt OSS على GKI 6.6.
 - `hos`: نسخة HyperOS موحدة تغطي HyperOS 3/4 Global وChina على أنوية Android 15 GKI 6.6 (مبنية على خط الأساس ذي 247 وحدة).
 - `aosp16`: نسخة منفصلة لـ AOSP 16 (Lunaris AOSP 3.14).
 - `aosp17`: نسخة منفصلة لـ AOSP 17 (PixelOS 17.0).
 
-لكل ملف تعريف نسختا AVB (مفعّلة/معطّلة)، أي **6 صور إجمالًا** تصدر كملفات منفصلة في GitHub Release بلا أي ZIP جامع:
+لكل ملف تعريف نسختا AVB (مفعّلة/معطّلة)، أي **8 صور إجمالًا** تصدر كملفات منفصلة في GitHub Release بلا أي ZIP جامع:
+`OrangeFox-rodin-Universal-AVB-ENABLED.img`،
+`OrangeFox-rodin-Universal-AVB-DISABLED.img`،
 `OrangeFox-rodin-HyperOS-AVB-ENABLED.img`،
 `OrangeFox-rodin-HyperOS-AVB-DISABLED.img`،
 `OrangeFox-rodin-AOSP16-AVB-ENABLED.img`،

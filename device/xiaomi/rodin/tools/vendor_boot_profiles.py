@@ -302,8 +302,15 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
         }
         hos_cpio = Path(prepared_sources["hos"]["platform_cpio_path"]).read_bytes()
         aosp17_cpio = Path(prepared_sources["aosp17"]["platform_cpio_path"]).read_bytes()
+        aosp16_cpio = (
+            Path(prepared_sources["aosp16"]["platform_cpio_path"]).read_bytes()
+            if "aosp16" in prepared_sources
+            else None
+        )
         try:
-            merged_cpio, _merge_stats = bupc.build_universal_platform_cpio(hos_cpio, aosp17_cpio)
+            merged_cpio, _merge_stats = bupc.build_universal_platform_cpio(
+                hos_cpio, aosp17_cpio, aosp16_cpio
+            )
         except ValueError as exc:
             raise ProfileError(f"{profile_id}: universal platform build failed: {exc}") from exc
         cpio_path = work / "platform-universal.cpio"

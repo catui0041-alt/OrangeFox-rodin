@@ -639,7 +639,7 @@ tags = {"universal": "Universal", "hos": "HyperOS", "aosp16": "AOSP16", "aosp17"
 assert p["universal"]["kind"] == "universal"
 assert p["universal"]["module_count"] == 473
 assert p["universal"]["file_tag"] == tags["universal"]
-assert p["universal"]["source_profiles"] == ["hos", "aosp17"]
+assert p["universal"]["source_profiles"] == ["hos", "aosp16", "aosp17"]
 assert p["universal"]["module_vermagic"] is None
 assert p["universal"]["avb_fingerprint"]
 assert p["hos"]["kind"] == "hos"

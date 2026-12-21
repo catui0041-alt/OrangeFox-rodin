@@ -28,6 +28,7 @@
       "stock_image_size": 67108864,
       "source_profiles": [
         "hos",
+        "aosp16",
         "aosp17"
       ],
       "module_count": 473,
