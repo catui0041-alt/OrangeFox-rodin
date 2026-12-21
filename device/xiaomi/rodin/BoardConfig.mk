@@ -171,11 +171,11 @@ TARGET_SCREEN_WIDTH := 1220
 TARGET_SCREEN_HEIGHT := 2712
 TW_MAX_BRIGHTNESS := 2047
 TW_DEFAULT_BRIGHTNESS := 1000
-# The rodin panel runs at 120 Hz; match it so the UI is not capped at 60.
-TW_FRAMERATE := 120
+# Leave panel refresh rate at the kernel/DTB default instead of forcing 120 Hz,
+# which can trigger display flickering on AOSP builds after boot.
 # Give the battery sysfs node a few seconds to appear before the UI reads it.
 TW_BATTERY_SYSFS_WAIT_SECONDS := 6
-TW_DEFAULT_LANGUAGE := ar_SA
+TW_DEFAULT_LANGUAGE := en
 
 # Battery, storage and USB behaviour proven on this board.
 TW_USE_LEGACY_BATTERY_SERVICES := true

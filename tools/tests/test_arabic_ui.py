@@ -197,7 +197,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn('find "${RECOVERY_ROOT}/twres/languages"', script)
         self.assertIn('"${keep_language[@]}" -delete', script)
         board = (DEVICE / "BoardConfig.mk").read_text(encoding="utf-8")
-        self.assertIn("TW_DEFAULT_LANGUAGE := ar_SA", board)
+        self.assertIn("TW_DEFAULT_LANGUAGE := en", board)
 
 
 if __name__ == "__main__":

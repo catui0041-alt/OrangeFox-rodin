@@ -608,10 +608,10 @@ first_stage_ramdisk/fstab.mt6899
                 pass "the recovery trim keeps $(wc -w <<< "${recovery_essentials}") payload files and drops $(wc -w <<< "${trim_paths}")"
             fi
             if grep -q '^RECOVERY_LANGUAGES_KEEP="en\.xml ar_SA\.xml"$' "${boot_script}" &&
-               grep -qF 'TW_DEFAULT_LANGUAGE := ar_SA' "${DEVICE_DIR}/BoardConfig.mk"; then
-                pass "the recovery trim keeps ar_SA.xml (the default language) alongside en.xml"
+               grep -qF 'TW_DEFAULT_LANGUAGE := en' "${DEVICE_DIR}/BoardConfig.mk"; then
+                pass "the recovery trim keeps en.xml (the default language) alongside ar_SA.xml"
             else
-                fail "make-vendor-boot.sh would delete twres/languages/ar_SA.xml that TW_DEFAULT_LANGUAGE loads"
+                fail "make-vendor-boot.sh would delete twres/languages/en.xml or BoardConfig.mk TW_DEFAULT_LANGUAGE is not en"
             fi
         fi
     fi
@@ -723,11 +723,10 @@ else
 fi
 
 note "old-release log fixes"
-if grep -qF 'TW_DEFAULT_LANGUAGE := ar_SA' "${DEVICE_DIR}/BoardConfig.mk" &&
-   ! grep -qE '^[[:space:]]*TW_DEFAULT_LANGUAGE[[:space:]]*:=[[:space:]]*ar[[:space:]]*$' "${DEVICE_DIR}/BoardConfig.mk"; then
-    pass "TW_DEFAULT_LANGUAGE uses the shipped ar_SA filename, not bare ar"
+if grep -qF 'TW_DEFAULT_LANGUAGE := en' "${DEVICE_DIR}/BoardConfig.mk"; then
+    pass "TW_DEFAULT_LANGUAGE is en (English default)"
 else
-    fail "BoardConfig.mk TW_DEFAULT_LANGUAGE is not ar_SA"
+    fail "BoardConfig.mk TW_DEFAULT_LANGUAGE is not en"
 fi
 if grep -qF 'prebuilt/haptics/firmware/aw8697_haptic.bin:recovery/root/vendor/firmware/aw8697_haptic.bin' "${DEVICE_DIR}/device.mk" &&
    [[ -f "${DEVICE_DIR}/prebuilt/haptics/firmware/aw8697_haptic.bin" ]] &&
