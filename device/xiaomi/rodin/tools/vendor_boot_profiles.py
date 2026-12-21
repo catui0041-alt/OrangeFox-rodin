@@ -81,6 +81,24 @@ def load_manifest(path: Path | str = MANIFEST_PATH) -> dict:
     shared = data.get("shared_dtb")
     if not isinstance(shared, dict) or not shared.get("path") or not shared.get("sha256"):
         raise ProfileError(f"{path}: missing shared_dtb path/sha256")
+    module_sources = data.get("module_sources", {})
+    if not isinstance(module_sources, dict):
+        raise ProfileError(f"{path}: module_sources must be an object")
+    for ms_id, source in module_sources.items():
+        if not isinstance(source, dict):
+            raise ProfileError(f"{path}: module source {ms_id} is not an object")
+        if source.get("platform_encoding") not in PLATFORM_ENCODINGS:
+            raise ProfileError(
+                f"{path}: module source {ms_id} has invalid platform encoding"
+            )
+        for field in (
+            "title", "platform", "platform_encoding",
+            "platform_cpio_sha256", "module_count", "module_vermagic",
+        ):
+            if not source.get(field):
+                raise ProfileError(f"{path}: module source {ms_id} missing {field}")
+        if not isinstance(source["module_count"], int) or source["module_count"] <= 0:
+            raise ProfileError(f"{path}: module source {ms_id} has invalid module_count")
     seen = {
         "stock_image_sha256": {},
         "platform_cpio_sha256": {},
@@ -106,6 +124,18 @@ def load_manifest(path: Path | str = MANIFEST_PATH) -> dict:
                     raise ProfileError(f"{path}: universal profile {pid} references unknown source {src_id!r}")
                 if data["profiles"][src_id].get("kind") == "universal":
                     raise ProfileError(f"{path}: universal profile {pid} cannot reference universal source {src_id!r}")
+            ms_ids = profile.get("module_sources")
+            if not isinstance(ms_ids, list) or not ms_ids or not all(
+                isinstance(s, str) for s in ms_ids
+            ) or len(set(ms_ids)) != len(ms_ids):
+                raise ProfileError(
+                    f"{path}: universal profile {pid} must declare a non-empty unique module_sources list"
+                )
+            for ms_id in ms_ids:
+                if ms_id not in module_sources:
+                    raise ProfileError(
+                        f"{path}: universal profile {pid} references unknown module source {ms_id!r}"
+                    )
         file_tag = profile.get("file_tag")
         if not isinstance(file_tag, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", file_tag or ""):
             raise ProfileError(f"{path}: profile {pid} has invalid file_tag {file_tag!r}")
@@ -168,6 +198,8 @@ def select_profiles(manifest: dict, selection: str,
                 inputs.extend([device_dir / src["stock_image"], device_dir / src["platform"]])
                 if src.get("bootconfig"):
                     inputs.append(device_dir / src["bootconfig"])
+            for ms_id in profile.get("module_sources", []):
+                inputs.append(device_dir / manifest["module_sources"][ms_id]["platform"])
         else:
             inputs = [device_dir / profile["stock_image"], device_dir / profile["platform"]]
             if profile.get("bootconfig"):
@@ -246,6 +278,33 @@ def _module_info(cpio_data: bytes) -> tuple[int, dict[str, int], list[str]]:
     return len(modules), vermagics, sorted(names)
 
 
+def _materialize_module_source(device_dir: Path, source: dict, work: Path,
+                               label: str) -> bytes:
+    source_work = work / "_module_sources" / label
+    source_work.mkdir(parents=True, exist_ok=True)
+    cpio_path = _materialize_platform(device_dir, source, source_work)
+    raw = cpio_path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    pinned = source["platform_cpio_sha256"]
+    if sha != pinned:
+        raise ProfileError(
+            f"module source {label}: CPIO SHA-256 {sha} != pinned {pinned}"
+        )
+    count, vermagics, _names = _module_info(raw)
+    if count != source["module_count"]:
+        raise ProfileError(
+            f"module source {label}: archive has {count} modules, "
+            f"expected {source['module_count']}"
+        )
+    expected_vermagic = source["module_vermagic"]
+    if vermagics != {expected_vermagic: count}:
+        raise ProfileError(
+            f"module source {label}: module vermagics {vermagics} != "
+            f"{expected_vermagic!r} ({count} modules)"
+        )
+    return raw
+
+
 def prepare_profile(profile_id: str, work_dir: Path | str,
                     device_dir: Path = DEVICE_DIR,
                     manifest: dict | None = None) -> dict:
@@ -307,9 +366,25 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
             if "aosp16" in prepared_sources
             else None
         )
+        module_source_bytes = {
+            ms_id: _materialize_module_source(
+                device_dir, manifest["module_sources"][ms_id], work, ms_id
+            )
+            for ms_id in profile.get("module_sources", [])
+        }
+        missing_module_sources = sorted(
+            {"oss16", "oss17"} - set(module_source_bytes)
+        )
+        if missing_module_sources:
+            raise ProfileError(
+                f"{profile_id}: missing required OSS module source(s): "
+                f"{', '.join(missing_module_sources)}"
+            )
         try:
             merged_cpio, _merge_stats = bupc.build_universal_platform_cpio(
-                hos_cpio, aosp17_cpio, aosp16_cpio
+                hos_cpio, aosp17_cpio, aosp16_cpio,
+                oss16_cpio=module_source_bytes["oss16"],
+                oss17_cpio=module_source_bytes["oss17"],
             )
         except ValueError as exc:
             raise ProfileError(f"{profile_id}: universal platform build failed: {exc}") from exc
@@ -371,7 +446,9 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
             "stock_sha256": stock_sha,
             "stock_fingerprint": fingerprint,
             "platform_cpio_path": str(cpio_path),
-            "platform_source": "synthesized:" + "+".join(profile["source_profiles"]),
+            "platform_source": "synthesized:" + "+".join(
+                list(profile["source_profiles"]) + list(profile.get("module_sources", []))
+            ),
             "platform_cpio_sha256": cpio_sha,
             "platform_encoding": "synthesized-cpio",
             "module_count": module_count,

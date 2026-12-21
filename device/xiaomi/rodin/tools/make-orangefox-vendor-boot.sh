@@ -388,7 +388,7 @@ PY
             --expected-modules "${P_MODULES}" "${P_PLATFORM_CPIO}" "${P_SANITIZED_CPIO}" \
             || die "${PID}: platform sanitization failed"
     elif [[ "${P_KIND}" == "universal" ]]; then
-        echo "== ${PID}: universal multi-kernel platform ready (${P_MODULES} modules across 6.6.118 + 6.6.143)"
+        echo "== ${PID}: universal multi-kernel platform ready (${P_MODULES} modules across 6.6.118 + 6.6.89 + 6.6.143)"
         cp -f "${P_PLATFORM_CPIO}" "${P_SANITIZED_CPIO}"
     else
         echo "== ${PID}: AOSP platform kept as shipped (HyperOS sanitizer not applied)"

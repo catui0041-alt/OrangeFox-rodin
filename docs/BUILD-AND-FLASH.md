@@ -76,7 +76,7 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 ## 3.5) صور OrangeFox الحالية (4 ملفات تعريف = 8 صور)
 
 يعتمد OrangeFox على `prebuilt/vendor_boot_profiles.json` ويبني أربعة ملفات تعريف:
-- `universal`: نسخة شاملة (HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS، GKI 6.6) تجمع وحدات `6.6.118` و`6.6.143` مع وحدتي `panel-o10` المصححتين من AOSP 16.
+- `universal`: نسخة شاملة (HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS، GKI 6.6) تجمع وحدات `6.6.118` (247) و`6.6.89` (248) و`6.6.143` (226) مع وحدتي `panel-o10` المصححتين من AOSP 16. تدعم OSS 16.2/17.0 صراحةً عبر مصادر `oss16`/`oss17` المثبّتة في البيان، مع حماية رمزية لوحدات SCP/اللمس في مجلد OSS 16.2. التوافق مع أنوية OSS ثابت/محلي فقط ولم يُختبر على العتاد.
 - `hos`: نسخة HyperOS موحدة (Global وChina، HyperOS 3/4، أنوية Android 15 GKI 6.6، مبنية على خط الأساس ذي 247 وحدة).
 - `aosp16`: AOSP 16 (Lunaris AOSP 3.14).
 - `aosp17`: AOSP 17 (PixelOS 17.0).

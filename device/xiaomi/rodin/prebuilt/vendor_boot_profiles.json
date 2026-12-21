@@ -1,10 +1,34 @@
 {
   "schema": 1,
-  "note": "Firmware vendor_boot profiles for rodin: universal (all-in-one HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS across GKI 6.6.77-6.6.143+), one unified HyperOS profile (hos), plus separate aosp16 and aosp17 profiles (8 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, module count/vermagic, and stock AVB footer fingerprint. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
+  "note": "Firmware vendor_boot profiles for rodin: universal (all-in-one HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS across GKI 6.6.77-6.6.143+), one unified HyperOS profile (hos), plus separate aosp16 and aosp17 profiles (8 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, module count/vermagic, and stock AVB footer fingerprint. The universal profile additionally pins its rexprjkt OSS module-source CPIO archives. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
   "shared_dtb": {
     "path": "prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped",
     "sha256": "3417cb52607069aa942da6d7d323886cd753d2ea181783d0c05f1f12861d9cc6",
     "size": 444905
+  },
+  "module_sources": {
+    "oss16": {
+      "title": "rexprjkt OSS 16.2 (GKI 6.6.89) kernel modules",
+      "upstream_repo": "https://github.com/rexprjkt/android_device_xiaomi_rodin-kernel",
+      "upstream_branch": "16.2",
+      "upstream_commit": "17d7bffec95081d364b9f09ef33bbbb3d42bf3ce",
+      "platform": "prebuilt/profiles/oss16/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "31740002cc6bc0d5eccebef6515038437ca9db1e0daf5ee02e5655045ff58b1e",
+      "module_count": 248,
+      "module_vermagic": "6.6.89-android15-8-g03fb7c87b0b5-4k"
+    },
+    "oss17": {
+      "title": "rexprjkt OSS 17.0 (GKI 6.6.143) kernel modules",
+      "upstream_repo": "https://github.com/rexprjkt/android_device_xiaomi_rodin-kernel",
+      "upstream_branch": "17.0",
+      "upstream_commit": "d9a2b6ed1844d40ea73392aafaa917f1c34005d2",
+      "platform": "prebuilt/profiles/oss17/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "18e847a147ce8a864bb2040d8a4713f58c926651cb26bc2448eb8b01c76e7f19",
+      "module_count": 225,
+      "module_vermagic": "6.6.143-android15-8-ge6c23f621ca6-4k"
+    }
   },
   "legacy_hos_baselines": [
     {
@@ -31,7 +55,11 @@
         "aosp16",
         "aosp17"
       ],
-      "module_count": 473,
+      "module_sources": [
+        "oss16",
+        "oss17"
+      ],
+      "module_count": 721,
       "module_vermagic": null,
       "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys"
     },

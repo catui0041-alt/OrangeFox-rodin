@@ -313,13 +313,13 @@ class OrangeFoxPackerTests(unittest.TestCase):
             self.assertEqual(patched17_dtb, stock17.dtb_blob)
             self.assertEqual(len(patched17_dtb), 447811)
 
-    def test_universal_profile_combines_hos_and_aosp17_modules_and_dual_fstabs(self) -> None:
+    def test_universal_profile_combines_hos_oss_and_aosp17_modules_and_dual_fstabs(self) -> None:
         result = self.run_script("--profile", "universal", "--no-avb", "--strip-avb-fstab")
         self.assertEqual(result.returncode, 0, result.stderr)
         image = self.images / "OrangeFox-rodin-Universal-AVB-DISABLED.img"
         self.assertTrue(image.is_file())
         verified = vbp.verify_image("universal", str(image), "DISABLED", strip_avb=True)
-        self.assertEqual(verified["module_count"], 473)
+        self.assertEqual(verified["module_count"], 721)
         out = vbt.VendorBoot(str(image))
         self.assertEqual(out.size, 67108864)
         self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")
@@ -344,15 +344,19 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertIn(b"nofail", fstab_hos)
         self.assertNotIn(b"avb", fstab_hos)
         hos_dir = "lib/modules/6.6.118-android15-8-gb0395fa07b32-4k/"
+        oss16_dir = "lib/modules/6.6.89-android15-8-g03fb7c87b0b5-4k/"
         a17_dir = "lib/modules/6.6.143-android15-8-ge6c23f621ca6-4k/"
         self.assertEqual(
             sum(1 for k in files if k.startswith(hos_dir) and k.endswith(".ko")), 247
         )
         self.assertEqual(
+            sum(1 for k in files if k.startswith(oss16_dir) and k.endswith(".ko")), 248
+        )
+        self.assertEqual(
             sum(1 for k in files if k.startswith(a17_dir) and k.endswith(".ko")), 226
         )
-        self.assertNotIn(b"/lib/modules/", files[hos_dir + "modules.dep"])
-        self.assertNotIn(b"/lib/modules/", files[a17_dir + "modules.dep"])
+        for release_dir in (hos_dir, oss16_dir, a17_dir):
+            self.assertNotIn(b"/lib/modules/", files[release_dir + "modules.dep"])
 
         def modules_of(profile: str) -> dict[str, bytes]:
             raw = subprocess.check_output(
@@ -367,6 +371,9 @@ class OrangeFoxPackerTests(unittest.TestCase):
 
         hos_modules = modules_of("os4_global")
         aosp16_modules = modules_of("aosp16")
+        aosp17_modules = modules_of("aosp17")
+        oss16_modules = modules_of("oss16")
+        oss17_modules = modules_of("oss17")
         for panel_name in (
             "panel-o10-36-02-0b-dsc-vdo.ko",
             "panel-o10-42-02-0a-dsc-vdo.ko",
@@ -375,6 +382,137 @@ class OrangeFoxPackerTests(unittest.TestCase):
             output_module = files[hos_dir + panel_name]
             self.assertEqual(output_module, aosp16_modules[src_name])
             self.assertNotEqual(output_module, hos_modules[src_name])
+
+        # OSS 16.2 owns its own release directory and load lists; the
+        # recovery-sensitive SCP/touch copies are guarded by ELF symbol.
+        self.assertEqual(
+            files[oss16_dir + "modules.load"],
+            oss16_modules["lib/modules/modules.load"],
+        )
+        self.assertEqual(
+            files[oss16_dir + "modules.load.recovery"],
+            oss16_modules["lib/modules/modules.load.recovery"],
+        )
+        import prepare_recovery_modules as prm
+        for name, symbols in prm.MODULE_TARGETS.items():
+            source_blob = oss16_modules[f"lib/modules/{name}"]
+            expected, _notes = prm.guard_module_bytes(source_blob, name, symbols)
+            out_blob = files[oss16_dir + name]
+            self.assertEqual(out_blob, expected)
+            self.assertNotEqual(out_blob, source_blob)
+            offsets = prm.find_elf64_symbol_file_offsets(out_blob, set(symbols))
+            for symbol in symbols:
+                offset = offsets[symbol]
+                self.assertEqual(
+                    out_blob[offset:offset + len(prm.ARM64_RET_ZERO)],
+                    prm.ARM64_RET_ZERO,
+                )
+
+        # OSS 17.0 replaces the 225 common AOSP 17 modules in the shared
+        # 6.6.143 directory; AOSP 17's xm_power.ko is retained and the AOSP 17
+        # lists (supersets of OSS 17's lists) drive first-stage loading.
+        common17 = [
+            n for n in oss17_modules
+            if n.startswith("lib/modules/") and n.endswith(".ko")
+        ]
+        self.assertEqual(len(common17), 225)
+        for source_path in common17:
+            basename = source_path.rsplit("/", 1)[1]
+            self.assertEqual(
+                files[a17_dir + basename], oss17_modules[source_path]
+            )
+        self.assertEqual(
+            files[a17_dir + "xm_power.ko"],
+            aosp17_modules["lib/modules/xm_power.ko"],
+        )
+        self.assertEqual(
+            files[a17_dir + "modules.load"],
+            aosp17_modules["lib/modules/modules.load"],
+        )
+        self.assertEqual(
+            files[a17_dir + "modules.load.recovery"],
+            aosp17_modules["lib/modules/modules.load.recovery"],
+        )
+        shared_load_lines = files[a17_dir + "modules.load"].decode().splitlines()
+        for load_list in ("modules.load", "modules.load.recovery"):
+            source_lines = (
+                oss17_modules[f"lib/modules/{load_list}"].decode().splitlines()
+            )
+            output_lines = files[a17_dir + load_list].decode().splitlines()
+            for name in source_lines:
+                if name.strip():
+                    self.assertIn(name, output_lines)
+
+    def test_module_source_archive_pins_are_enforced(self) -> None:
+        manifest = vbp.load_manifest()
+        base = dict(manifest["module_sources"]["oss16"])
+        with tempfile.TemporaryDirectory(prefix="rodin-oss-source-") as tmp:
+            bad_sha = dict(base, platform_cpio_sha256="0" * 64)
+            with self.assertRaisesRegex(vbp.ProfileError, "CPIO SHA-256"):
+                vbp._materialize_module_source(
+                    DEVICE, bad_sha, Path(tmp), "oss16"
+                )
+            bad_count = dict(base, module_count=247)
+            with self.assertRaisesRegex(vbp.ProfileError, "expected 247"):
+                vbp._materialize_module_source(
+                    DEVICE, bad_count, Path(tmp), "oss16"
+                )
+            bad_vermagic = dict(base, module_vermagic="6.6.77-android15-8-test")
+            with self.assertRaisesRegex(vbp.ProfileError, "vermagics"):
+                vbp._materialize_module_source(
+                    DEVICE, bad_vermagic, Path(tmp), "oss16"
+                )
+
+    def test_metadata_synthesis_matches_stock_aosp17_semantics(self) -> None:
+        import collections
+        import build_universal_platform_cpio as bupc
+
+        raw = subprocess.check_output(
+            ["zstd", "-d", "-q", "-c",
+             str(DEVICE / "prebuilt/profiles/aosp17/platform.cpio.zst")]
+        )
+        files = bupc._index_cpio(raw)
+        modules = bupc._extract_modules(files, "aosp17", 226)
+        synth = bupc.synthesize_module_metadata(modules)
+        stock_dep = bupc.rewrite_modules_dep_relative(
+            files["lib/modules/modules.dep"]
+        ).decode()
+        gen_dep = synth["modules.dep"].decode()
+
+        def parse_dep(text: str) -> dict[str, set[str]]:
+            result: dict[str, set[str]] = {}
+            for line in text.splitlines():
+                if ":" not in line:
+                    continue
+                target, rest = line.split(":", 1)
+                result[target.strip()] = set(rest.split())
+            return result
+
+        stock_parsed = parse_dep(stock_dep)
+        gen_parsed = parse_dep(gen_dep)
+        self.assertEqual(set(gen_parsed), set(stock_parsed))
+        for target in stock_parsed:
+            self.assertEqual(gen_parsed[target], stock_parsed[target], target)
+        self.assertNotIn("/lib/modules/", gen_dep)
+
+        def lines_without_header(payload: bytes) -> list[str]:
+            return [
+                line for line in payload.decode().splitlines()
+                if line.strip() and not line.startswith("#")
+            ]
+
+        self.assertEqual(
+            collections.Counter(lines_without_header(
+                files["lib/modules/modules.alias"]
+            )),
+            collections.Counter(lines_without_header(synth["modules.alias"])),
+        )
+        self.assertEqual(
+            collections.Counter(lines_without_header(
+                files["lib/modules/modules.softdep"]
+            )),
+            collections.Counter(lines_without_header(synth["modules.softdep"])),
+        )
 
     def test_refuses_a_recovery_root_without_essentials(self) -> None:
         (self.root / "system/bin/adbd").unlink()

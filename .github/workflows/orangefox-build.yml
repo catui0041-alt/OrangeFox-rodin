@@ -203,7 +203,9 @@ jobs:
             device/xiaomi/rodin/prebuilt/profiles/aosp16/bootconfig \
             device/xiaomi/rodin/prebuilt/profiles/aosp17/vendor_boot_stock.img.zst \
             device/xiaomi/rodin/prebuilt/profiles/aosp17/platform.cpio.zst \
-            device/xiaomi/rodin/prebuilt/profiles/aosp17/bootconfig
+            device/xiaomi/rodin/prebuilt/profiles/aosp17/bootconfig \
+            device/xiaomi/rodin/prebuilt/profiles/oss16/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/oss17/platform.cpio.zst
           do
             if [ ! -s "${tree}/${f}" ]; then
               echo "::error::missing ${f}. Run device/xiaomi/rodin/tools/extract-prebuilts.sh against a firmware dump and commit the result."

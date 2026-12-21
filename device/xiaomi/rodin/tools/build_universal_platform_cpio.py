@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build a unified multi-kernel platform CPIO for Xiaomi rodin (MT6899).
 
-Combines the verified HyperOS (6.6.118-android15-8) and AOSP 17
+Combines the verified HyperOS (6.6.118-android15-8), rexprjkt OSS 16.2
+(6.6.89-android15-8) and shared AOSP 17 / rexprjkt OSS 17.0
 (6.6.143-android15-8) kernel module sets under versioned subdirectories in
 `/lib/modules/<uname -r>/`, with relative `modules.dep` paths so AOSP's
 `first_stage_init` + `libmodprobe` can resolve dependencies inside whichever
@@ -16,31 +17,58 @@ First-stage fstab:
 
 Android 17's `first_stage_ramdisk/system/{bin,lib64}` (linker64/libc/fsck.f2fs)
 is intentionally omitted so HyperOS/AOSP 16 `init_boot` never hits a bionic
-version mismatch and the combined zstd ramdisk stays well under 62 MB.
+version mismatch and the combined zstd ramdisk stays under 62 MB.
 
 For the `6.6.118` directory, the two `panel-o10` display modules are taken from
 the AOSP 16 platform when supplied: they share the same 6.6.118 vermagic and
 module layout with AOSP display patches, preventing display flicker on custom
 AOSP kernels (e.g. 6.6.144-Yuki) that fall back to the alphabetically first
 `/lib/modules/6.6*` directory.
+
+OSS support is explicit:
+  * rexprjkt OSS 16.2 supplies its own `6.6.89` directory (248 modules, with
+    the four stale 6.6.77 entries replaced by their 6.6.89 vendor_dlkm copies)
+    and its two first-stage load lists. The recovery-sensitive SCP/touch copies
+    are guarded in the platform image by ELF symbol, matching the recovery
+    fragment's existing guards, so recovery-mode first-stage loading cannot
+    enter the absent SCP path.
+  * rexprjkt OSS 17.0 shares the `6.6.143` release directory with AOSP 17
+    because both kernels report the same vermagic. The 225 modules common to
+    AOSP 17 and OSS 17 come from OSS 17; AOSP 17's `xm_power.ko` is retained
+    (its MODVERSIONS symbols/CRCs match OSS 17's exports and OSS 17's own load
+    lists are subsets of the AOSP 17 lists).  Kernel module dependency metadata
+    is synthesized deterministically from ELF symbol provider/consumer sets and
+    `.modinfo` aliases/softdeps for both OSS-aware directories.
+
+Module entries are interleaved by basename across the release directories;
+this keeps the zstd-compressed platform ramdisk comfortably below the combined
+platform + recovery budget.
 """
 
 from __future__ import annotations
 
 import argparse
-import stat
-import sys
+from dataclasses import dataclass
 from pathlib import Path
+import re
+import stat
+import struct
+import sys
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import prepare_recovery_modules as prm  # noqa: E402
 import vendor_ramdisk as vr  # noqa: E402
 
 CPIO_MAGIC = b"070701"
 HOS_RELEASE = "6.6.118-android15-8-gb0395fa07b32-4k"
+OSS16_RELEASE = "6.6.89-android15-8-g03fb7c87b0b5-4k"
 AOSP17_RELEASE = "6.6.143-android15-8-ge6c23f621ca6-4k"
+A17_XM_POWER_VERMAGIC = "6.6.162-android15-8-g824580839cbc-dirty-4k"
+RELEASES = (HOS_RELEASE, OSS16_RELEASE, AOSP17_RELEASE)
+VERMAGIC_RE = re.compile(rb"vermagic=([^\x00\n ]+)")
 MODULE_META_FILES = (
     "modules.alias",
     "modules.dep",
@@ -50,6 +78,23 @@ MODULE_META_FILES = (
 )
 FSTAB_HOS_PATH = "first_stage_ramdisk/fstab.mt6899"
 FSTAB_AOSP_PATH = "first_stage_ramdisk/system/etc/fstab.mt6899"
+
+ELF_MAGIC = b"\x7fELF"
+ELFCLASS64 = 2
+ELFDATA2LSB = 1
+EM_AARCH64 = 183
+SHT_SYMTAB = 2
+SHT_NOBITS = 8
+
+
+@dataclass(frozen=True)
+class _ElfSection:
+    name: str
+    sh_type: int
+    offset: int
+    size: int
+    link: int
+    entsize: int
 
 
 def _align4(n: int) -> int:
@@ -112,12 +157,321 @@ AOSP16_PANEL_MODULES = (
 )
 
 
+def _extract_modules(files: dict[str, bytes], label: str, expected: int) -> dict[str, bytes]:
+    modules: dict[str, bytes] = {}
+    for name, payload in files.items():
+        if not (name.startswith("lib/modules/") and name.count("/") == 2 and name.endswith(".ko")):
+            continue
+        basename = name.rsplit("/", 1)[1]
+        if basename in modules:
+            raise ValueError(f"{label}: duplicate module path {name}")
+        modules[basename] = payload
+    if len(modules) != expected:
+        raise ValueError(f"{label}: expected {expected} kernel modules, got {len(modules)}")
+    canonical: dict[str, str] = {}
+    for basename in modules:
+        key = _canonical_module_name(basename)
+        if key in canonical:
+            raise ValueError(
+                f"{label}: modules {canonical[key]} and {basename} share canonical name {key}"
+            )
+        canonical[key] = basename
+    return modules
+
+
+def _canonical_module_name(name: str) -> str:
+    """Mirror libmodprobe MakeCanonical(): basename, strip .ko, '-' -> '_'."""
+    base = name.rsplit("/", 1)[-1]
+    if base.endswith(".ko"):
+        base = base[: -len(".ko")]
+    return base.replace("-", "_")
+
+
+def _cstring(table: bytes, offset: int) -> str:
+    if offset < 0 or offset >= len(table):
+        raise ValueError(f"ELF string table offset {offset} out of range")
+    end = table.find(b"\x00", offset)
+    if end == -1:
+        end = len(table)
+    return table[offset:end].decode("utf-8", "replace")
+
+
+def _elf64_section_list(blob: bytes, label: str) -> list[_ElfSection]:
+    if len(blob) < 64 or blob[:4] != ELF_MAGIC:
+        raise ValueError(f"{label}: not an ELF file")
+    if blob[4] != ELFCLASS64 or blob[5] != ELFDATA2LSB:
+        raise ValueError(f"{label}: expected 64-bit little-endian ELF")
+    machine = struct.unpack_from("<H", blob, 18)[0]
+    if machine != EM_AARCH64:
+        raise ValueError(f"{label}: expected AArch64 ELF (183), got {machine}")
+    e_shoff = struct.unpack_from("<Q", blob, 40)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", blob, 58)
+    if e_shoff == 0 or e_shnum == 0 or e_shentsize < 64:
+        raise ValueError(f"{label}: missing or malformed ELF section headers")
+    if e_shstrndx >= e_shnum:
+        raise ValueError(f"{label}: invalid ELF section-name table index {e_shstrndx}")
+
+    raw: list[tuple[int, int, int, int, int, int]] = []
+    for idx in range(e_shnum):
+        off = e_shoff + idx * e_shentsize
+        if off + 64 > len(blob):
+            raise ValueError(f"{label}: truncated ELF section header {idx}")
+        sh_name = struct.unpack_from("<I", blob, off)[0]
+        sh_type = struct.unpack_from("<I", blob, off + 4)[0]
+        sh_offset, sh_size = struct.unpack_from("<QQ", blob, off + 24)
+        sh_link = struct.unpack_from("<I", blob, off + 40)[0]
+        sh_entsize = struct.unpack_from("<Q", blob, off + 56)[0]
+        raw.append((sh_name, sh_type, sh_offset, sh_size, sh_link, sh_entsize))
+
+    str_hdr = raw[e_shstrndx]
+    if str_hdr[2] + str_hdr[3] > len(blob):
+        raise ValueError(f"{label}: truncated ELF section-name table")
+    strtab = blob[str_hdr[2] : str_hdr[2] + str_hdr[3]]
+    sections: list[_ElfSection] = []
+    for sh_name, sh_type, sh_offset, sh_size, sh_link, sh_entsize in raw:
+        name = _cstring(strtab, sh_name)
+        # SHT_NOBITS (.bss and similar) occupies no file bytes.
+        if sh_type != SHT_NOBITS and sh_offset + sh_size > len(blob):
+            raise ValueError(f"{label}: ELF section {name!r} extends past end of file")
+        sections.append(_ElfSection(name, sh_type, sh_offset, sh_size, sh_link, sh_entsize))
+    return sections
+
+
+def _elf64_sections(blob: bytes, label: str) -> dict[str, _ElfSection]:
+    return {section.name: section for section in _elf64_section_list(blob, label)}
+
+
+def _elf_symbols(blob: bytes, label: str) -> tuple[set[str], set[str]]:
+    """Return (undefined symbols, exported ksymtab symbols) of a kernel module."""
+    ordered_sections = _elf64_section_list(blob, label)
+    symtab = next((s for s in ordered_sections if s.name == ".symtab"), None)
+    if symtab is None or symtab.sh_type != SHT_SYMTAB:
+        raise ValueError(f"{label}: ELF .symtab is missing")
+    if symtab.entsize < 24 or symtab.link >= len(ordered_sections):
+        raise ValueError(f"{label}: malformed ELF .symtab")
+    strsec = ordered_sections[symtab.link]
+    if strsec.offset + strsec.size > len(blob):
+        raise ValueError(f"{label}: truncated ELF symbol string table")
+    strtab = blob[strsec.offset : strsec.offset + strsec.size]
+
+    undefined: set[str] = set()
+    exported: set[str] = set()
+    for off in range(symtab.offset, symtab.offset + symtab.size, symtab.entsize):
+        if off + 24 > len(blob):
+            raise ValueError(f"{label}: truncated ELF symbol entry")
+        st_name, _st_info, _st_other, st_shndx, _st_value, _st_size = struct.unpack_from(
+            "<IBBHQQ", blob, off
+        )
+        name = _cstring(strtab, st_name)
+        if not name:
+            continue
+        if st_shndx == 0:
+            undefined.add(name)
+            continue
+        if name.startswith("__ksymtab_"):
+            symbol = name[len("__ksymtab_") :]
+            if symbol.startswith("gpl_future_"):
+                symbol = symbol[len("gpl_future_") :]
+            elif symbol.startswith("gpl_"):
+                symbol = symbol[len("gpl_") :]
+            if symbol:
+                exported.add(symbol)
+    return undefined, exported
+
+
+def _modinfo_entries(blob: bytes, label: str) -> list[tuple[str, str]]:
+    sections = _elf64_sections(blob, label)
+    modinfo = sections.get(".modinfo")
+    if modinfo is None:
+        raise ValueError(f"{label}: ELF .modinfo section is missing")
+    entries: list[tuple[str, str]] = []
+    for entry in blob[modinfo.offset : modinfo.offset + modinfo.size].split(b"\x00"):
+        if b"=" not in entry:
+            continue
+        key, value = entry.split(b"=", 1)
+        try:
+            entries.append((key.decode("utf-8"), value.decode("utf-8")))
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{label}: invalid UTF-8 in .modinfo: {exc}") from exc
+    return entries
+
+
+def _module_dependency_graph(
+    modules: dict[str, bytes],
+) -> tuple[dict[str, set[str]], dict[str, list[tuple[str, str]]]]:
+    parsed: dict[str, tuple[set[str], set[str], list[tuple[str, str]]]] = {}
+    providers: dict[str, str] = {}
+    for basename in sorted(modules):
+        undefined, exported = _elf_symbols(modules[basename], basename)
+        modinfo = _modinfo_entries(modules[basename], basename)
+        parsed[basename] = (undefined, exported, modinfo)
+        for symbol in exported:
+            previous = providers.get(symbol)
+            if previous is not None and previous != basename:
+                raise ValueError(
+                    f"symbol {symbol!r} is exported by both {previous} and {basename}"
+                )
+            providers[symbol] = basename
+
+    direct: dict[str, set[str]] = {}
+    for basename, (undefined, _exported, _modinfo) in parsed.items():
+        deps = {
+            providers[symbol]
+            for symbol in undefined
+            if symbol in providers and providers[symbol] != basename
+        }
+        direct[basename] = deps
+    return direct, {name: parsed[name][2] for name in parsed}
+
+
+def _dependency_load_order(direct: dict[str, set[str]], root: str) -> list[str]:
+    order: list[str] = []
+    state: dict[str, int] = {}
+
+    def visit(module: str) -> None:
+        current = state.get(module, 0)
+        if current == 1:
+            raise ValueError(f"kernel module dependency cycle involving {module}")
+        if current == 2:
+            return
+        state[module] = 1
+        for dep in sorted(direct[module]):
+            visit(dep)
+        state[module] = 2
+        order.append(module)
+
+    for dep in sorted(direct[root]):
+        visit(dep)
+    return order
+
+
+def synthesize_module_metadata(modules: dict[str, bytes]) -> dict[str, bytes]:
+    """Generate `modules.dep`, `modules.alias` and `modules.softdep` for modules.
+
+    Dependencies come from ELF exported/undefined symbol markers (matching the
+    transitive closure AOSP's stock depmod files encode), not from `.modinfo
+    depends=` (which omits providers for some upstream modules).  Alias and
+    softdep entries mirror `.modinfo` exactly; module fields use libmodprobe's
+    canonical names (`-` -> `_`, no `.ko`).
+    """
+    direct, modinfos = _module_dependency_graph(modules)
+    dep_lines: list[str] = []
+    for basename in sorted(modules):
+        load_order = _dependency_load_order(direct, basename)
+        # libmodprobe walks a modules.dep line's dependencies in reverse order.
+        tokens = list(reversed(load_order))
+        if tokens:
+            dep_lines.append(f"{basename}: {' '.join(tokens)}")
+        else:
+            dep_lines.append(f"{basename}:")
+
+    alias_lines: list[str] = []
+    softdep_lines: list[str] = []
+    for basename in sorted(modules):
+        canonical = _canonical_module_name(basename)
+        for key, value in modinfos[basename]:
+            if key == "alias":
+                alias_lines.append(f"alias {value} {canonical}")
+            elif key == "softdep":
+                softdep_lines.append(f"softdep {canonical} {value}")
+
+    alias_lines.sort()
+    softdep_lines.sort()
+    alias_payload = "# Aliases extracted from modules themselves.\n"
+    if alias_lines:
+        alias_payload += "\n".join(alias_lines) + "\n"
+    softdep_payload = "# Soft dependencies extracted from modules themselves.\n"
+    if softdep_lines:
+        softdep_payload += "\n".join(softdep_lines) + "\n"
+    dep_payload = "\n".join(dep_lines) + "\n"
+    if "/lib/modules/" in dep_payload:
+        raise ValueError("generated modules.dep contains an absolute /lib/modules/ path")
+    return {
+        "modules.alias": alias_payload.encode("utf-8"),
+        "modules.dep": dep_payload.encode("utf-8"),
+        "modules.softdep": softdep_payload.encode("utf-8"),
+    }
+
+
+def _load_list_names(payload: bytes, label: str) -> list[str]:
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{label}: invalid UTF-8 in module load list: {exc}") from exc
+    names: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        names.append(line.split()[0])
+    return names
+
+
+def _validate_load_list(payload: bytes, label: str, modules: dict[str, bytes]) -> list[str]:
+    names = _load_list_names(payload, label)
+    known = {_canonical_module_name(name) for name in modules}
+    missing = sorted({name for name in names if _canonical_module_name(name) not in known})
+    if missing:
+        raise ValueError(f"{label}: load list references missing module(s): {', '.join(missing[:8])}")
+    if not names:
+        raise ValueError(f"{label}: load list is empty")
+    return names
+
+
+def _validate_module_vermagics(
+    modules: dict[str, bytes], expected: dict[str, int], label: str
+) -> None:
+    counts: dict[str, int] = {}
+    for name, payload in modules.items():
+        match = VERMAGIC_RE.search(payload)
+        if not match:
+            raise ValueError(f"{label}: module {name} has no vermagic")
+        vermagic = match.group(1).decode("utf-8", "replace")
+        counts[vermagic] = counts.get(vermagic, 0) + 1
+    if counts != expected:
+        raise ValueError(f"{label}: vermagic distribution {counts} != {expected}")
+
+
+def _validate_metadata(modules: dict[str, bytes], metadata: dict[str, bytes], label: str) -> None:
+    known = {_canonical_module_name(name) for name in modules}
+    seen: set[str] = set()
+    for line in metadata["modules.dep"].decode("utf-8").splitlines():
+        if not line.strip():
+            continue
+        if ":" not in line:
+            raise ValueError(f"{label}: malformed modules.dep line {line!r}")
+        target, rest = line.split(":", 1)
+        target = target.strip()
+        canonical = _canonical_module_name(target)
+        if canonical in seen:
+            raise ValueError(f"{label}: duplicate modules.dep target {target}")
+        seen.add(canonical)
+        for token in rest.split():
+            if _canonical_module_name(token) not in known:
+                raise ValueError(f"{label}: modules.dep references unknown module {token}")
+    missing = sorted(known - seen)
+    if missing:
+        raise ValueError(f"{label}: modules.dep is missing entries for {missing[:8]}")
+    extra = sorted(seen - known)
+    if extra:
+        raise ValueError(f"{label}: modules.dep has unexpected targets {extra[:8]}")
+
+
 def build_universal_platform_cpio(
-    hos_cpio: bytes, aosp17_cpio: bytes, aosp16_cpio: bytes | None = None
+    hos_cpio: bytes,
+    aosp17_cpio: bytes,
+    aosp16_cpio: bytes | None = None,
+    oss16_cpio: bytes | None = None,
+    oss17_cpio: bytes | None = None,
 ) -> tuple[bytes, dict[str, object]]:
     """Synthesize the deterministic universal multi-kernel platform CPIO."""
+    if oss16_cpio is None or oss17_cpio is None:
+        raise ValueError("universal platform requires both oss16 and oss17 module sources")
     hos_files = _index_cpio(hos_cpio)
     aosp17_files = _index_cpio(aosp17_cpio)
+    oss16_files = _index_cpio(oss16_cpio)
+    oss17_files = _index_cpio(oss17_cpio)
+
     panel_modules_source = "hos"
     if aosp16_cpio is not None:
         # Custom Android 15/16/17 kernels (e.g. 6.6.144-Yuki) do not match an
@@ -139,6 +493,120 @@ def build_universal_platform_cpio(
         if marker not in fstab:
             raise ValueError(f"superset fstab missing expected marker {marker!r}")
 
+    hos_modules = _extract_modules(hos_files, HOS_RELEASE, 247)
+    aosp17_modules = _extract_modules(aosp17_files, AOSP17_RELEASE, 226)
+    oss16_modules = _extract_modules(oss16_files, "oss16", 248)
+    oss17_modules = _extract_modules(oss17_files, "oss17", 225)
+    _validate_module_vermagics(hos_modules, {HOS_RELEASE: 247}, "hos")
+    _validate_module_vermagics(
+        aosp17_modules,
+        {AOSP17_RELEASE: 225, A17_XM_POWER_VERMAGIC: 1},
+        "aosp17",
+    )
+    _validate_module_vermagics(oss16_modules, {OSS16_RELEASE: 248}, "oss16")
+    _validate_module_vermagics(oss17_modules, {AOSP17_RELEASE: 225}, "oss17")
+
+    if not set(oss17_modules) <= set(aosp17_modules):
+        extra = sorted(set(oss17_modules) - set(aosp17_modules))
+        raise ValueError(f"OSS17 modules are not a subset of AOSP17: {extra[:8]}")
+    a17_only = sorted(set(aosp17_modules) - set(oss17_modules))
+    if a17_only != ["xm_power.ko"]:
+        raise ValueError(f"unexpected AOSP17-only modules besides xm_power.ko: {a17_only}")
+
+    # OSS 17.0 and AOSP 17 share the 6.6.143 release directory.  Use OSS 17
+    # bytes for the 225 common modules and retain AOSP17's xm_power.ko, which
+    # is statically MODVERSIONS-compatible with OSS 17's exported symbols.
+    shared_modules = dict(aosp17_modules)
+    shared_modules.update(oss17_modules)
+
+    # --- Load lists: HOS stays stock; OSS16 ships its own lists; the shared
+    # 6.6.143 directory keeps AOSP17 lists, which are a strict superset of the
+    # OSS17 vendor_ramdisk/recovery lists (only xm_power.ko differs).
+    for release, src_files, label in (
+        (HOS_RELEASE, hos_files, "hos"),
+        (AOSP17_RELEASE, aosp17_files, "aosp17"),
+    ):
+        for meta_name in MODULE_META_FILES:
+            if f"lib/modules/{meta_name}" not in src_files:
+                raise ValueError(f"{label}: missing lib/modules/{meta_name}")
+
+    oss16_load = oss16_files.get("lib/modules/modules.load")
+    oss16_recovery = oss16_files.get("lib/modules/modules.load.recovery")
+    if oss16_load is None or oss16_recovery is None:
+        raise ValueError("oss16 module source must carry modules.load and modules.load.recovery")
+    _validate_load_list(oss16_load, "oss16 modules.load", oss16_modules)
+    _validate_load_list(oss16_recovery, "oss16 modules.load.recovery", oss16_modules)
+
+    oss17_load = oss17_files.get("lib/modules/modules.load")
+    oss17_recovery = oss17_files.get("lib/modules/modules.load.recovery")
+    if oss17_load is None or oss17_recovery is None:
+        raise ValueError("oss17 module source must carry modules.load and modules.load.recovery")
+    oss17_load_names = _validate_load_list(oss17_load, "oss17 modules.load", shared_modules)
+    oss17_recovery_names = _validate_load_list(
+        oss17_recovery, "oss17 modules.load.recovery", shared_modules
+    )
+
+    shared_load = aosp17_files["lib/modules/modules.load"]
+    shared_recovery = aosp17_files["lib/modules/modules.load.recovery"]
+    shared_load_names = _validate_load_list(shared_load, "shared modules.load", shared_modules)
+    shared_recovery_names = _validate_load_list(
+        shared_recovery, "shared modules.load.recovery", shared_modules
+    )
+    for label, oss_names, shared_names in (
+        ("modules.load", oss17_load_names, shared_load_names),
+        ("modules.load.recovery", oss17_recovery_names, shared_recovery_names),
+    ):
+        missing = sorted(
+            {_canonical_module_name(n) for n in oss_names}
+            - {_canonical_module_name(n) for n in shared_names}
+        )
+        if missing:
+            raise ValueError(f"shared {label} does not cover OSS17 modules: {missing[:8]}")
+
+    # --- Guard the recovery-sensitive OSS16 SCP/touch copies in the platform
+    # directory: recovery-mode first_stage_init loads modules.load.recovery
+    # before OrangeFox starts, and the unmodified SCP/touch init path panics or
+    # depends on the absent SCP coprocessor.
+    oss16_guarded = dict(oss16_modules)
+    missing_guard = [name for name in prm.MODULE_TARGETS if name not in oss16_modules]
+    if missing_guard:
+        raise ValueError(f"oss16 source missing guard targets: {', '.join(missing_guard)}")
+    guard_notes: list[str] = []
+    for filename, symbols in prm.MODULE_TARGETS.items():
+        guarded, notes = prm.guard_module_bytes(oss16_guarded[filename], filename, symbols)
+        oss16_guarded[filename] = guarded
+        guard_notes.extend(notes)
+
+    # --- Synthesize per-release metadata.
+    oss16_meta = synthesize_module_metadata(oss16_guarded)
+    oss16_meta["modules.load"] = oss16_load
+    oss16_meta["modules.load.recovery"] = oss16_recovery
+    _validate_metadata(oss16_guarded, oss16_meta, OSS16_RELEASE)
+
+    shared_meta = synthesize_module_metadata(shared_modules)
+    shared_meta["modules.load"] = shared_load
+    shared_meta["modules.load.recovery"] = shared_recovery
+    _validate_metadata(shared_modules, shared_meta, AOSP17_RELEASE)
+
+    hos_meta: dict[str, bytes] = {}
+    for meta_name in MODULE_META_FILES:
+        payload = hos_files[f"lib/modules/{meta_name}"]
+        if meta_name == "modules.dep":
+            payload = rewrite_modules_dep_relative(payload)
+        hos_meta[meta_name] = payload
+    _validate_metadata(hos_modules, hos_meta, HOS_RELEASE)
+
+    module_sets = {
+        HOS_RELEASE: hos_modules,
+        OSS16_RELEASE: oss16_guarded,
+        AOSP17_RELEASE: shared_modules,
+    }
+    meta_sets = {
+        HOS_RELEASE: hos_meta,
+        OSS16_RELEASE: oss16_meta,
+        AOSP17_RELEASE: shared_meta,
+    }
+
     out = bytearray()
     ino = 1
 
@@ -148,8 +616,7 @@ def build_universal_platform_cpio(
         "first_stage_ramdisk/system/etc",
         "lib",
         "lib/modules",
-        f"lib/modules/{HOS_RELEASE}",
-        f"lib/modules/{AOSP17_RELEASE}",
+        *(f"lib/modules/{release}" for release in RELEASES),
     )
     for d in dirs:
         out.extend(_make_cpio_entry(d, stat.S_IFDIR | 0o755, ino))
@@ -160,33 +627,19 @@ def build_universal_platform_cpio(
         ino += 1
 
     counts: dict[str, int] = {}
-    for release, src_files, expected_ko in (
-        (HOS_RELEASE, hos_files, 247),
-        (AOSP17_RELEASE, aosp17_files, 226),
-    ):
-        ko_names = sorted(
-            name
-            for name in src_files
-            if name.startswith("lib/modules/")
-            and name.count("/") == 2
-            and name.endswith(".ko")
-        )
-        if len(ko_names) != expected_ko:
-            raise ValueError(
-                f"{release}: expected {expected_ko} kernel modules, got {len(ko_names)}"
-            )
-        for src_name in ko_names:
-            basename = src_name.rsplit("/", 1)[1]
+    all_basenames = sorted(set().union(*(set(m) for m in module_sets.values())))
+    for basename in all_basenames:
+        for release in RELEASES:
+            payload = module_sets[release].get(basename)
+            if payload is None:
+                continue
             dst_name = f"lib/modules/{release}/{basename}"
-            out.extend(_make_cpio_entry(dst_name, stat.S_IFREG | 0o644, ino, src_files[src_name]))
+            out.extend(_make_cpio_entry(dst_name, stat.S_IFREG | 0o644, ino, payload))
             ino += 1
-        counts[release] = len(ko_names)
-
+    for release in RELEASES:
+        counts[release] = len(module_sets[release])
         for meta_name in MODULE_META_FILES:
-            src_meta = f"lib/modules/{meta_name}"
-            if src_meta not in src_files:
-                raise ValueError(f"{release}: missing {src_meta}")
-            payload = src_files[src_meta]
+            payload = meta_sets[release][meta_name]
             if meta_name == "modules.dep":
                 payload = rewrite_modules_dep_relative(payload)
             dst_meta = f"lib/modules/{release}/{meta_name}"
@@ -211,7 +664,10 @@ def build_universal_platform_cpio(
     ]
     if top_level_kos:
         raise ValueError(f"universal platform has top-level .ko entries: {top_level_kos[:5]}")
-    for release, expected_ko in ((HOS_RELEASE, 247), (AOSP17_RELEASE, 226)):
+    expected_counts = {HOS_RELEASE: 247, OSS16_RELEASE: 248, AOSP17_RELEASE: 226}
+    if counts != expected_counts:
+        raise ValueError(f"universal module counts {counts} != {expected_counts}")
+    for release, expected_ko in expected_counts.items():
         prefix = f"lib/modules/{release}/"
         got_ko = sum(1 for p in built if p.startswith(prefix) and p.endswith(".ko"))
         if got_ko != expected_ko:
@@ -220,12 +676,32 @@ def build_universal_platform_cpio(
         if b"/lib/modules/" in built.get(dep_key, b""):
             raise ValueError(f"{dep_key} still contains absolute /lib/modules/ prefix")
 
+    # Verify the guarded recovery-module copies really carry the return-zero
+    # entry points in the emitted archive.
+    for filename, symbols in prm.MODULE_TARGETS.items():
+        path = f"lib/modules/{OSS16_RELEASE}/{filename}"
+        blob = built[path]
+        offsets = prm.find_elf64_symbol_file_offsets(blob, set(symbols))
+        for symbol in symbols:
+            off = offsets[symbol]
+            if blob[off : off + len(prm.ARM64_RET_ZERO)] != prm.ARM64_RET_ZERO:
+                raise ValueError(f"universal output {path}:{symbol} is not guarded")
+
     return result, {
         "modules": sum(counts.values()),
         "counts": counts,
         "bytes": len(result),
         "entries": len(built),
         "panel_modules_source": panel_modules_source,
+        "oss16_modules": len(oss16_modules),
+        "oss17_modules_replaced": len(oss17_modules),
+        "oss17_shared_modules": len(shared_modules),
+        "oss17_load_coverage": {
+            "modules.load": len(oss17_load_names),
+            "modules.load.recovery": len(oss17_recovery_names),
+        },
+        "guarded_modules": sorted(prm.MODULE_TARGETS),
+        "guard_notes": len(guard_notes),
     }
 
 
@@ -239,17 +715,37 @@ def main(argv: list[str] | None = None) -> int:
         metavar="CPIO",
         help="Optional uncompressed AOSP 16 platform CPIO; supplies the patched panel-o10 modules",
     )
+    ap.add_argument(
+        "--oss16",
+        dest="oss16_cpio",
+        required=True,
+        metavar="CPIO",
+        help="Uncompressed rexprjkt OSS 16.2 module-source CPIO (248 modules + load lists)",
+    )
+    ap.add_argument(
+        "--oss17",
+        dest="oss17_cpio",
+        required=True,
+        metavar="CPIO",
+        help="Uncompressed rexprjkt OSS 17.0 module-source CPIO (225 shared modules + load lists)",
+    )
     ap.add_argument("output_cpio", help="Output universal platform CPIO path")
     args = ap.parse_args(argv)
 
     hos_bytes = Path(args.hos_cpio).read_bytes()
     aosp17_bytes = Path(args.aosp17_cpio).read_bytes()
     aosp16_bytes = Path(args.aosp16_cpio).read_bytes() if args.aosp16_cpio else None
-    result, stats = build_universal_platform_cpio(hos_bytes, aosp17_bytes, aosp16_bytes)
+    oss16_bytes = Path(args.oss16_cpio).read_bytes()
+    oss17_bytes = Path(args.oss17_cpio).read_bytes()
+    result, stats = build_universal_platform_cpio(
+        hos_bytes, aosp17_bytes, aosp16_bytes,
+        oss16_cpio=oss16_bytes, oss17_cpio=oss17_bytes,
+    )
     Path(args.output_cpio).write_bytes(result)
     print(
         f"built universal platform CPIO: {stats['modules']} modules "
         f"({stats['counts']}), panel modules from {stats['panel_modules_source']}, "
+        f"guarded OSS16 modules {stats['guarded_modules']}, "
         f"{stats['bytes']} bytes"
     )
     return 0

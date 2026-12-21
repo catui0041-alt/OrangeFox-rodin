@@ -105,30 +105,38 @@ def find_elf64_symbol_file_offsets(blob: bytes, wanted: set[str]) -> dict[str, i
     return resolved
 
 
-def guard_module(path: Path, symbols: tuple[str, ...]) -> list[str]:
-    """Patch target functions in a disposable .ko copy to safely return 0."""
-    data = bytearray(path.read_bytes())
+def guard_module_bytes(
+    blob: bytes, filename: str, symbols: tuple[str, ...]
+) -> tuple[bytes, list[str]]:
+    """Return a guarded copy of a relocatable module payload plus notes."""
+    data = bytearray(blob)
     offsets = find_elf64_symbol_file_offsets(bytes(data), set(symbols))
     missing = [s for s in symbols if s not in offsets]
     if missing:
-        raise ValueError(f"{path.name}: missing expected ELF symbol(s): {', '.join(missing)}")
+        raise ValueError(f"{filename}: missing expected ELF symbol(s): {', '.join(missing)}")
 
     notes: list[str] = []
     for sym in symbols:
         foff = offsets[sym]
         cur = bytes(data[foff : foff + len(ARM64_RET_ZERO)])
         if cur == ARM64_RET_ZERO:
-            notes.append(f"{path.name}:{sym}@0x{foff:x} (already guarded)")
+            notes.append(f"{filename}:{sym}@0x{foff:x} (already guarded)")
             continue
         if cur[:4] != ARM64_PACIASP:
             raise ValueError(
-                f"{path.name}:{sym}@0x{foff:x}: unexpected prologue {cur.hex()} "
+                f"{filename}:{sym}@0x{foff:x}: unexpected prologue {cur.hex()} "
                 f"(expected ARM64 PACIASP {ARM64_PACIASP.hex()})"
             )
         data[foff : foff + len(ARM64_RET_ZERO)] = ARM64_RET_ZERO
-        notes.append(f"{path.name}:{sym}@0x{foff:x} -> mov w0,#0; ret")
+        notes.append(f"{filename}:{sym}@0x{foff:x} -> mov w0,#0; ret")
 
-    path.write_bytes(bytes(data))
+    return bytes(data), notes
+
+
+def guard_module(path: Path, symbols: tuple[str, ...]) -> list[str]:
+    """Patch target functions in a disposable .ko copy to safely return 0."""
+    data, notes = guard_module_bytes(path.read_bytes(), path.name, symbols)
+    path.write_bytes(data)
     return notes
 
 
