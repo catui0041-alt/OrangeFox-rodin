@@ -313,6 +313,47 @@ class OrangeFoxPackerTests(unittest.TestCase):
             self.assertEqual(patched17_dtb, stock17.dtb_blob)
             self.assertEqual(len(patched17_dtb), 447811)
 
+    def test_universal_profile_combines_hos_and_aosp17_modules_and_dual_fstabs(self) -> None:
+        result = self.run_script("--profile", "universal", "--no-avb", "--strip-avb-fstab")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        image = self.images / "OrangeFox-rodin-Universal-AVB-DISABLED.img"
+        self.assertTrue(image.is_file())
+        verified = vbp.verify_image("universal", str(image), "DISABLED", strip_avb=True)
+        self.assertEqual(verified["module_count"], 473)
+        out = vbt.VendorBoot(str(image))
+        self.assertEqual(out.size, 67108864)
+        self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")
+        self.assertEqual(out.dtb_blob[:4], b"\xd7\xb7\xab\x1e")
+        with tempfile.TemporaryDirectory(prefix="rodin-univ-") as tmp:
+            prepared = vbp.prepare_profile("universal", tmp)
+            stock = vbt.VendorBoot(prepared["stock_path"])
+            self.assertEqual(len(stock.dtb_blob) - len(out.dtb_blob), 16)
+        plat_cpio = subprocess.check_output(
+            ["zstd", "-d", "-c"], input=out.ramdisks[0]["data"]
+        )
+        import vendor_ramdisk as vr
+        files = {
+            n.removeprefix("./"): plat_cpio[o:o + s]
+            for n, m, o, s in vr.cpio_entries(plat_cpio)
+            if (m & 0o170000) == 0o100000
+        }
+        fstab_hos = files["first_stage_ramdisk/fstab.mt6899"]
+        fstab_aosp = files["first_stage_ramdisk/system/etc/fstab.mt6899"]
+        self.assertEqual(fstab_hos, fstab_aosp)
+        self.assertIn(b"mi_ext", fstab_hos)
+        self.assertIn(b"nofail", fstab_hos)
+        self.assertNotIn(b"avb", fstab_hos)
+        hos_dir = "lib/modules/6.6.118-android15-8-gb0395fa07b32-4k/"
+        a17_dir = "lib/modules/6.6.143-android15-8-ge6c23f621ca6-4k/"
+        self.assertEqual(
+            sum(1 for k in files if k.startswith(hos_dir) and k.endswith(".ko")), 247
+        )
+        self.assertEqual(
+            sum(1 for k in files if k.startswith(a17_dir) and k.endswith(".ko")), 226
+        )
+        self.assertNotIn(b"/lib/modules/", files[hos_dir + "modules.dep"])
+        self.assertNotIn(b"/lib/modules/", files[a17_dir + "modules.dep"])
+
     def test_refuses_a_recovery_root_without_essentials(self) -> None:
         (self.root / "system/bin/adbd").unlink()
         result = self.run_script("--no-avb")

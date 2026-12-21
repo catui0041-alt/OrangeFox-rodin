@@ -218,7 +218,7 @@ check_target() {
                     fi
                     tag="$(printf '%s' "${base}" | sed -n 's/^OrangeFox-rodin-\(.*\)-AVB-.*\.img$/\1/p')"
                     case "${tag}" in
-                        HyperOS|HyperOS3-Global|HyperOS3-CN|HyperOS4-Global|HyperOS4-CN|AOSP16|AOSP17)
+                        Universal|HyperOS|HyperOS3-Global|HyperOS3-CN|HyperOS4-Global|HyperOS4-CN|AOSP16|AOSP17)
                             ok "known profile tag: ${tag}" ;;
                         *) warn "unknown profile tag '${tag:-none}'; verify the target ROM/OS" ;;
                     esac

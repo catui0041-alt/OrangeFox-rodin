@@ -33,12 +33,13 @@ _spec = importlib.util.spec_from_file_location(
 pdtb = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pdtb)
 
+import build_universal_platform_cpio as bupc  # noqa: E402
 import sanitize_platform_cpio as spc  # noqa: E402
 import strip_fstab_avb as sfa  # noqa: E402
 import vendor_boot_tool as vbt  # noqa: E402
 import vendor_ramdisk as vr  # noqa: E402
 
-KINDS = {"hos", "aosp"}
+KINDS = {"hos", "aosp", "universal"}
 ENCODINGS = {"raw", "zstd"}
 PLATFORM_ENCODINGS = {"lz4", "zstd-cpio"}
 VERMAGIC_RE = re.compile(rb"vermagic=([^\x00\n ]+)")
@@ -93,8 +94,18 @@ def load_manifest(path: Path | str = MANIFEST_PATH) -> dict:
             raise ProfileError(f"{path}: profile {pid} has invalid kind {profile.get('kind')!r}")
         if profile.get("stock_image_encoding", "raw") not in ENCODINGS:
             raise ProfileError(f"{path}: profile {pid} has invalid stock image encoding")
-        if profile.get("platform_encoding") not in PLATFORM_ENCODINGS:
+        is_universal = profile.get("kind") == "universal"
+        if not is_universal and profile.get("platform_encoding") not in PLATFORM_ENCODINGS:
             raise ProfileError(f"{path}: profile {pid} has invalid platform encoding")
+        if is_universal:
+            sources = profile.get("source_profiles")
+            if not isinstance(sources, list) or len(sources) < 2 or not all(isinstance(s, str) for s in sources):
+                raise ProfileError(f"{path}: universal profile {pid} must declare >=2 source_profiles")
+            for src_id in sources:
+                if src_id not in data["profiles"]:
+                    raise ProfileError(f"{path}: universal profile {pid} references unknown source {src_id!r}")
+                if data["profiles"][src_id].get("kind") == "universal":
+                    raise ProfileError(f"{path}: universal profile {pid} cannot reference universal source {src_id!r}")
         file_tag = profile.get("file_tag")
         if not isinstance(file_tag, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", file_tag or ""):
             raise ProfileError(f"{path}: profile {pid} has invalid file_tag {file_tag!r}")
@@ -104,26 +115,33 @@ def load_manifest(path: Path | str = MANIFEST_PATH) -> dict:
                 f"file_tag {file_tag}; output filenames must stay distinct"
             )
         seen_file_tags[file_tag] = pid
-        for field in ("title", "os", "os_version", "region", "stock_image",
-                      "platform", "stock_image_sha256", "stock_image_size",
-                      "platform_cpio_sha256"):
+        required_fields = (
+            ("title", "os", "os_version", "region", "stock_image",
+             "stock_image_sha256", "stock_image_size", "avb_fingerprint")
+            if is_universal
+            else ("title", "os", "os_version", "region", "stock_image",
+                  "platform", "stock_image_sha256", "stock_image_size",
+                  "platform_cpio_sha256")
+        )
+        for field in required_fields:
             if profile.get("optional") and profile.get("stock_image_sha256") is None \
                     and field in ("stock_image_sha256", "platform_cpio_sha256"):
                 continue
             if not profile.get(field):
                 raise ProfileError(f"{path}: profile {pid} missing {field}")
-        for field, seen_field in seen.items():
-            value = profile.get(field)
-            if not value:
-                if profile.get("optional"):
-                    continue
-                raise ProfileError(f"{path}: profile {pid} missing {field}")
-            if value in seen_field:
-                raise ProfileError(
-                    f"{path}: profiles {seen_field[value]} and {pid} share "
-                    f"{field} {value}; firmware profiles must not mix"
-                )
-            seen_field[value] = pid
+        if not is_universal:
+            for field, seen_field in seen.items():
+                value = profile.get(field)
+                if not value:
+                    if profile.get("optional"):
+                        continue
+                    raise ProfileError(f"{path}: profile {pid} missing {field}")
+                if value in seen_field:
+                    raise ProfileError(
+                        f"{path}: profiles {seen_field[value]} and {pid} share "
+                        f"{field} {value}; firmware profiles must not mix"
+                    )
+                seen_field[value] = pid
     return data
 
 
@@ -143,9 +161,17 @@ def select_profiles(manifest: dict, selection: str,
     skipped: list[str] = []
     for pid in wanted:
         profile = profiles[pid]
-        inputs = [device_dir / profile["stock_image"], device_dir / profile["platform"]]
-        if profile.get("bootconfig"):
-            inputs.append(device_dir / profile["bootconfig"])
+        if profile.get("kind") == "universal":
+            inputs = [device_dir / profile["stock_image"]]
+            for src_id in profile["source_profiles"]:
+                src = profiles[src_id]
+                inputs.extend([device_dir / src["stock_image"], device_dir / src["platform"]])
+                if src.get("bootconfig"):
+                    inputs.append(device_dir / src["bootconfig"])
+        else:
+            inputs = [device_dir / profile["stock_image"], device_dir / profile["platform"]]
+            if profile.get("bootconfig"):
+                inputs.append(device_dir / profile["bootconfig"])
         missing = [str(p.relative_to(device_dir)) for p in inputs if not p.is_file()]
         if missing:
             if profile.get("optional"):
@@ -258,6 +284,101 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
                     f"{profile_id}: imported stock image is the {other_id} baseline; "
                     "refusing to mix firmware profiles"
                 )
+
+    if profile["kind"] == "universal":
+        try:
+            stock = vbt.VendorBoot(str(stock_path))
+        except SystemExit as exc:
+            raise ProfileError(f"{profile_id}: cannot parse stock image: {exc}") from exc
+        if stock.version != 4 or stock.page_size != 4096:
+            raise ProfileError(
+                f"{profile_id}: stock image header v{stock.version} page {stock.page_size}; "
+                "expected v4 page 4096"
+            )
+        src_work = work / "_sources"
+        prepared_sources = {
+            src_id: prepare_profile(src_id, src_work, device_dir, manifest)
+            for src_id in profile["source_profiles"]
+        }
+        hos_cpio = Path(prepared_sources["hos"]["platform_cpio_path"]).read_bytes()
+        aosp17_cpio = Path(prepared_sources["aosp17"]["platform_cpio_path"]).read_bytes()
+        try:
+            merged_cpio, _merge_stats = bupc.build_universal_platform_cpio(hos_cpio, aosp17_cpio)
+        except ValueError as exc:
+            raise ProfileError(f"{profile_id}: universal platform build failed: {exc}") from exc
+        cpio_path = work / "platform-universal.cpio"
+        cpio_path.write_bytes(merged_cpio)
+        cpio_sha = _sha256_file(cpio_path)
+        module_count, vermagics, _all_names = _module_info(merged_cpio)
+        if profile.get("module_count") is not None and module_count != profile["module_count"]:
+            raise ProfileError(
+                f"{profile_id}: universal platform has {module_count} modules, expected {profile['module_count']}"
+            )
+        try:
+            patched, _patch_info = pdtb.patch_wrapped_dtb(stock.dtb_blob)
+        except pdtb.DtbPatchError as exc:
+            raise ProfileError(f"{profile_id}: cannot patch stock DTB: {exc}") from exc
+        shared = manifest["shared_dtb"]
+        shared_path = device_dir / shared["path"]
+        if not shared_path.is_file():
+            raise ProfileError(f"missing shared DTB {shared['path']}")
+        shared_bytes = shared_path.read_bytes()
+        if len(shared_bytes) != shared.get("size", len(shared_bytes)) or \
+                hashlib.sha256(shared_bytes).hexdigest() != shared["sha256"]:
+            raise ProfileError("shared DTB does not match the pinned manifest hash")
+        if stock.dtb_blob != shared_bytes:
+            raise ProfileError(
+                f"{profile_id}: stock image DTB {hashlib.sha256(stock.dtb_blob).hexdigest()} "
+                f"does not match the shared wrapped DTB {shared['sha256']}"
+            )
+        if len(stock.dtb_blob) - len(patched) != 16 or patched[-64:] != stock.dtb_blob[-64:]:
+            raise ProfileError(f"{profile_id}: unexpected DTB patch result")
+        dtb_patched = work / "dtb.patched"
+        dtb_patched.write_bytes(patched)
+        if stock.bootconfig_size != 0:
+            raise ProfileError(
+                f"{profile_id}: universal baseline stock image unexpectedly carries a bootconfig"
+            )
+        bootconfig_out = work / "bootconfig"
+        bootconfig_out.write_bytes(b"")
+        fingerprint = vbt.avb_property(str(stock_path), "com.android.build.vendor_boot.fingerprint")
+        if not fingerprint:
+            raise ProfileError(
+                f"{profile_id}: stock image has no readable AVB footer fingerprint; refusing a guessed identity"
+            )
+        if profile.get("avb_fingerprint") and fingerprint != profile["avb_fingerprint"]:
+            raise ProfileError(
+                f"{profile_id}: stock AVB fingerprint {fingerprint!r} != pinned {profile['avb_fingerprint']!r}"
+            )
+        result = {
+            "id": profile_id,
+            "title": profile["title"],
+            "os": profile["os"],
+            "os_version": profile["os_version"],
+            "region": profile["region"],
+            "kind": profile["kind"],
+            "file_tag": profile["file_tag"],
+            "stock_path": str(stock_path),
+            "stock_source": profile["stock_image"],
+            "stock_source_encoding": profile.get("stock_image_encoding", "raw"),
+            "stock_sha256": stock_sha,
+            "stock_fingerprint": fingerprint,
+            "platform_cpio_path": str(cpio_path),
+            "platform_source": "synthesized:" + "+".join(profile["source_profiles"]),
+            "platform_cpio_sha256": cpio_sha,
+            "platform_encoding": "synthesized-cpio",
+            "module_count": module_count,
+            "module_vermagic": next(iter(vermagics)) if len(vermagics) == 1 else "",
+            "observed_vermagics": vermagics,
+            "dtb_patched_path": str(dtb_patched),
+            "stock_dtb_sha256": hashlib.sha256(stock.dtb_blob).hexdigest(),
+            "bootconfig_path": str(bootconfig_out),
+            "bootconfig_source": "",
+            "bootconfig_bytes": 0,
+            "avb_fingerprint": fingerprint,
+        }
+        (work / "profile.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+        return result
 
     cpio_path = _materialize_platform(device_dir, profile, work)
     cpio_sha = _sha256_file(cpio_path)
@@ -483,6 +604,10 @@ def verify_image(profile_id: str, image_path: Path | str, variant: str,
             if plat[:4] != b"\x02\x21\x4c\x18":
                 raise ProfileError("AOSP platform fragment must be LZ4 legacy")
             plat_cpio = _run(["lz4", "-d", "-c", "-"], input_bytes=plat)
+        elif prepared["kind"] == "universal":
+            if plat[:4] != b"\x28\xb5\x2f\xfd":
+                raise ProfileError("Universal platform fragment must be zstd")
+            plat_cpio = _run(["zstd", "-d", "-c"], input_bytes=plat)
         elif plat[:4] == b"\x28\xb5\x2f\xfd":
             plat_cpio = _run(["zstd", "-d", "-c"], input_bytes=plat)
         else:

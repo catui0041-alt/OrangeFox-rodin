@@ -55,12 +55,13 @@ on:
           - none
           - avrea-disk-ofox-200gb
       profiles:
-        description: Firmware profile(s) to build (unified HyperOS + AOSP 16 + AOSP 17 = 6 images with AVB)
+        description: Firmware profile(s) to build (Universal + HyperOS + AOSP 16 + AOSP 17 = 8 images with AVB)
         required: true
         default: all
         type: choice
         options:
           - all
+          - universal
           - hos
           - aosp16
           - aosp17

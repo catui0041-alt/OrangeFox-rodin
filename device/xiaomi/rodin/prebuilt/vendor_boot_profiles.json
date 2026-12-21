@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Firmware vendor_boot profiles for rodin: one unified HyperOS profile (hos, covering HyperOS 3/4 Global & CN across Android 15 6.6 GKI kernels) plus separate aosp16 and aosp17 profiles (6 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, the exact platform ramdisk CPIO (SHA-256), module count/vermagic, and stock AVB footer fingerprint. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
+  "note": "Firmware vendor_boot profiles for rodin: universal (all-in-one HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS across GKI 6.6.77-6.6.143+), one unified HyperOS profile (hos), plus separate aosp16 and aosp17 profiles (8 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, module count/vermagic, and stock AVB footer fingerprint. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
   "shared_dtb": {
     "path": "prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped",
     "sha256": "3417cb52607069aa942da6d7d323886cd753d2ea181783d0c05f1f12861d9cc6",
@@ -15,6 +15,25 @@
     }
   ],
   "profiles": {
+    "universal": {
+      "title": "Universal All-in-One (HyperOS + AOSP 16/17 + rexprjkt OSS)",
+      "os": "Universal",
+      "os_version": "HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS (GKI 6.6.77–6.6.143+)",
+      "region": "universal",
+      "kind": "universal",
+      "file_tag": "Universal",
+      "stock_image": "prebuilt/profiles/os4_global/vendor_boot_stock.img.zst",
+      "stock_image_encoding": "zstd",
+      "stock_image_sha256": "f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd",
+      "stock_image_size": 67108864,
+      "source_profiles": [
+        "hos",
+        "aosp17"
+      ],
+      "module_count": 473,
+      "module_vermagic": null,
+      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys"
+    },
     "hos": {
       "title": "HyperOS Unified (Global/CN, OS3/OS4, GKI 6.6)",
       "os": "HyperOS",

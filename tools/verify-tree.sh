@@ -48,6 +48,7 @@ required=(
     "device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh"
     "device/xiaomi/rodin/tools/patch-vendor-boot-dtb.py"
     "device/xiaomi/rodin/tools/vendor_boot_profiles.py"
+    "device/xiaomi/rodin/tools/build_universal_platform_cpio.py"
     "device/xiaomi/rodin/tools/sanitize_platform_cpio.py"
     "device/xiaomi/rodin/tools/strip_fstab_avb.py"
     "device/xiaomi/rodin/tools/verify_ofox_payload.py"
@@ -632,9 +633,15 @@ if python3 - "${DEVICE_DIR}/prebuilt/vendor_boot_profiles.json" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 p = data["profiles"]
-expected = {"hos", "aosp16", "aosp17"}
+expected = {"universal", "hos", "aosp16", "aosp17"}
 assert set(p) == expected, sorted(p)
-tags = {"hos": "HyperOS", "aosp16": "AOSP16", "aosp17": "AOSP17"}
+tags = {"universal": "Universal", "hos": "HyperOS", "aosp16": "AOSP16", "aosp17": "AOSP17"}
+assert p["universal"]["kind"] == "universal"
+assert p["universal"]["module_count"] == 473
+assert p["universal"]["file_tag"] == tags["universal"]
+assert p["universal"]["source_profiles"] == ["hos", "aosp17"]
+assert p["universal"]["module_vermagic"] is None
+assert p["universal"]["avb_fingerprint"]
 assert p["hos"]["kind"] == "hos"
 assert p["hos"]["module_count"] == 247
 assert p["hos"]["file_tag"] == tags["hos"]
@@ -652,7 +659,7 @@ for name, count in (("aosp16", 247), ("aosp17", 226)):
 assert p["aosp17"]["module_vermagic"] is None
 PY
 then
-    pass "the profile manifest declares one unified HyperOS and two AOSP profiles with distinct file tags"
+    pass "the profile manifest declares universal, HyperOS and two AOSP profiles with distinct file tags"
 else
     fail "the profile manifest is missing a required profile, file tag or pinned baseline"
 fi
