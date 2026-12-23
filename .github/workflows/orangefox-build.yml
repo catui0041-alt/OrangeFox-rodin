@@ -444,7 +444,6 @@ jobs:
         working-directory: ${{ env.FOX_TOP }}
         env:
           ALLOW_MISSING_DEPENDENCIES: "true"
-          GOMEMLIMIT: 6GiB
           GOGC: "20"
           _JAVA_OPTIONS: -Xmx6g
           USE_CCACHE: "1"
@@ -462,24 +461,32 @@ jobs:
           fi
           if [ "$RUNNER_LABEL" = "ubuntu-24.04" ]; then
             # GitHub's hosted 16 GB / 4-vCPU runner loses the agent to OOM
-            # when the default 6 GiB JVM/Go heaps run alongside four parallel
-            # clang jobs. Keep the hosted fallback to two jobs and smaller
-            # heaps; Avrea 16-vCPU runs keep the faster defaults.
-            export GOMEMLIMIT=4GiB
+            # when four parallel clang jobs run alongside the build tools.
+            # Keep the hosted fallback to two jobs and a smaller JVM heap;
+            # Avrea 16-vCPU runs keep the faster defaults.
             export _JAVA_OPTIONS=-Xmx3g
             hosted_cap=2
           else
             hosted_cap=24
           fi
+          # The patched build/soong forwards GOMEMLIMIT to soong_build, which
+          # ninja starts with env -i. Leave 30% of RAM for the runner agent,
+          # soong_ui, ninja and the page cache so soong_build cannot push the
+          # VM into swap thrash and get shut down mid-analysis.
+          mem_kib="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+          mem_gib=$(( mem_kib / 1024 / 1024 ))
+          limit_gib=$(( mem_gib * 70 / 100 ))
+          if [ "${limit_gib}" -lt 8 ]; then limit_gib=8; fi
+          export GOMEMLIMIT="${limit_gib}GiB"
           if [ "$jobs" = "0" ]; then
             jobs="$(nproc)"
             if [ "$jobs" -gt "${hosted_cap}" ]; then jobs="${hosted_cap}"; fi
           fi
-          echo "building with ${jobs} jobs on $(nproc) vCPUs (runner ${RUNNER_LABEL})"
+          echo "building with ${jobs} jobs on $(nproc) vCPUs (runner ${RUNNER_LABEL}, GOMEMLIMIT ${GOMEMLIMIT})"
           export NINJA_ARGS="-j${jobs} -l${jobs}"
           export SOONG_UI_NINJA_ARGS="$NINJA_ARGS"
           export NINJA_HIGHMEM_NUM_JOBS=$(( jobs > 8 ? 2 : 1 ))
-          ( while sleep 60; do date -u '+%Y-%m-%dT%H:%M:%SZ build heartbeat'; df -h "$GITHUB_WORKSPACE" | tail -1; free -h; done ) &
+          ( while sleep 60; do date -u '+%Y-%m-%dT%H:%M:%SZ build heartbeat'; df -h "$GITHUB_WORKSPACE" | tail -1; free -h; ps -eo pid,rss,comm --sort=-rss | head -5; done ) &
           heartbeat=$!
           trap 'kill "$heartbeat" 2>/dev/null || true' EXIT
           set +u

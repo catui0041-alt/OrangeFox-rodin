@@ -23,6 +23,10 @@ the recovery image is built, so the pinned commits themselves never change:
 * safety UI and installer guard: add the rodinsafety GUI action, show its
   verdict on the ZIP/image confirmation pages, and block UNSAFE targets in
   TWinstall_zip/flashimage before any flash starts.
+* build/soong/ui/build/soong.go: forward GOMEMLIMIT into the soong_build
+  invocation. soong_build is started with "env -i", so the Go runtime's
+  memory limit otherwise never reaches it; on the 16 GB hosted runner its
+  heap grew past RAM + swap and GitHub shut the VM down mid-analysis.
 
 Usage: python3 patch-orangefox-recovery.py <OrangeFox source root>
 """
@@ -51,6 +55,36 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
     count = text.count(old)
     require(count == 1, f"{label}: expected exactly 1 match, found {count}")
     return text.replace(old, new, 1)
+
+
+def patch_soong_gomemlimit(source_root: Path) -> None:
+    """Forward GOMEMLIMIT to soong_build, which bootstrap ninja starts with env -i."""
+    path = source_root / "build/soong/ui/build/soong.go"
+    text = path.read_text()
+
+    marker = 'invocationEnv["GOMEMLIMIT"] = v'
+    if marker not in text:
+        old = (
+            '\t\tinvocationEnv["GODEBUG"] = "asyncpreemptoff=1"\n'
+            "\t}\n"
+            "\n"
+            "\tvar allArgs []string\n"
+        )
+        new = (
+            '\t\tinvocationEnv["GODEBUG"] = "asyncpreemptoff=1"\n'
+            "\t}\n"
+            "\t// soong_build is started with \"env -i\", so the Go runtime's memory limit has to be\n"
+            "\t// passed explicitly.\n"
+            '\tif v, ok := config.Environment().Get("GOMEMLIMIT"); ok {\n'
+            '\t\tinvocationEnv["GOMEMLIMIT"] = v\n'
+            "\t}\n"
+            "\n"
+            "\tvar allArgs []string\n"
+        )
+        text = replace_once(text, old, new, "soong.go GOMEMLIMIT forwarding")
+
+    require(marker in text, "soong.go missing GOMEMLIMIT forwarding after patch")
+    path.write_text(text)
 
 
 def patch_events(source_root: Path) -> None:
@@ -1098,6 +1132,7 @@ def main() -> int:
         print(f"error: {root} is not an OrangeFox source tree", file=sys.stderr)
         return 2
     try:
+        patch_soong_gomemlimit(root)
         patch_events(root)
         patch_pages(root)
         patch_twrp_functions(root)
