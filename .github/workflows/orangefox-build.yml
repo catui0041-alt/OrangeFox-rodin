@@ -451,6 +451,7 @@ jobs:
           CCACHE_EXEC: /usr/bin/ccache
           CCACHE_COMPILERCHECK: content
           CCACHE_COMPRESS: "true"
+          RUNNER_LABEL: ${{ inputs.runner }}
           BUILD_JOBS: ${{ inputs.build_jobs }}
         run: |
           set -euo pipefail
@@ -459,11 +460,22 @@ jobs:
             echo "error: build_jobs must be a non-negative integer, got '${jobs}'" >&2
             exit 2
           fi
+          if [ "$RUNNER_LABEL" = "ubuntu-24.04" ]; then
+            # GitHub's hosted 16 GB / 4-vCPU runner loses the agent to OOM
+            # when the default 6 GiB JVM/Go heaps run alongside four parallel
+            # clang jobs. Keep the hosted fallback to two jobs and smaller
+            # heaps; Avrea 16-vCPU runs keep the faster defaults.
+            export GOMEMLIMIT=4GiB
+            export _JAVA_OPTIONS=-Xmx3g
+            hosted_cap=2
+          else
+            hosted_cap=24
+          fi
           if [ "$jobs" = "0" ]; then
             jobs="$(nproc)"
-            if [ "$jobs" -gt 24 ]; then jobs=24; fi
+            if [ "$jobs" -gt "${hosted_cap}" ]; then jobs="${hosted_cap}"; fi
           fi
-          echo "building with ${jobs} jobs on $(nproc) vCPUs"
+          echo "building with ${jobs} jobs on $(nproc) vCPUs (runner ${RUNNER_LABEL})"
           export NINJA_ARGS="-j${jobs} -l${jobs}"
           export SOONG_UI_NINJA_ARGS="$NINJA_ARGS"
           export NINJA_HIGHMEM_NUM_JOBS=$(( jobs > 8 ? 2 : 1 ))
