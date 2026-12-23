@@ -68,6 +68,7 @@ required=(
     "device/xiaomi/rodin/prebuilt/profiles/aosp17/bootconfig"
     "device/xiaomi/rodin/prebuilt/profiles/oss16/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/profiles/oss17/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/lineage24/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/branding/nader.jpg"
     "device/xiaomi/rodin/prebuilt/branding/maintainer.png"
     "device/xiaomi/rodin/prebuilt/fonts/DejaVuSans.ttf"
@@ -626,7 +627,7 @@ note "firmware profiles"
 # static wiring; it is not hardware boot evidence.
 ofox_script="${DEVICE_DIR}/tools/make-orangefox-vendor-boot.sh"
 if python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest >/dev/null 2>&1; then
-    pass "all committed HyperOS, AOSP and OSS profiles/module sources validate against their pinned baselines"
+    pass "all committed HyperOS, AOSP, OSS and LineageOS 24 profiles/module sources validate against their pinned baselines"
 else
     fail "profile manifest validation failed"
     python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest || true
@@ -639,21 +640,25 @@ expected = {"universal", "hos", "aosp16", "aosp17"}
 assert set(p) == expected, sorted(p)
 tags = {"universal": "Universal", "hos": "HyperOS", "aosp16": "AOSP16", "aosp17": "AOSP17"}
 assert p["universal"]["kind"] == "universal"
-assert p["universal"]["module_count"] == 721
+assert p["universal"]["module_count"] == 946
 assert p["universal"]["file_tag"] == tags["universal"]
 assert p["universal"]["source_profiles"] == ["hos", "aosp16", "aosp17"]
-assert p["universal"]["module_sources"] == ["oss16", "oss17"]
+assert p["universal"]["module_sources"] == ["oss16", "oss17", "lineage24"]
 assert p["universal"]["module_vermagic"] is None
 assert p["universal"]["avb_fingerprint"]
 sources = data["module_sources"]
-assert set(sources) == {"oss16", "oss17"}, sorted(sources)
+assert set(sources) == {"oss16", "oss17", "lineage24"}, sorted(sources)
 assert sources["oss16"]["platform"].startswith("prebuilt/profiles/oss16/")
 assert sources["oss17"]["platform"].startswith("prebuilt/profiles/oss17/")
+assert sources["lineage24"]["platform"] == "prebuilt/profiles/lineage24/platform.cpio.zst"
 assert sources["oss16"]["module_count"] == 248
 assert sources["oss17"]["module_count"] == 225
+assert sources["lineage24"]["module_count"] == 225
 assert sources["oss16"]["module_vermagic"] == "6.6.89-android15-8-g03fb7c87b0b5-4k"
 assert sources["oss17"]["module_vermagic"] == "6.6.143-android15-8-ge6c23f621ca6-4k"
-assert sources["oss16"]["platform_cpio_sha256"] != sources["oss17"]["platform_cpio_sha256"]
+assert sources["lineage24"]["module_vermagic"] == "6.6.143-android15-8-ge73c6b29af13-4k"
+assert sources["lineage24"]["platform_cpio_sha256"] == "a4b34cac5d148f37309defad81b007566fcb587980ccd6ea2c95f99abe34c15d"
+assert len({sources[k]["platform_cpio_sha256"] for k in sources}) == 3
 assert p["hos"]["kind"] == "hos"
 assert p["hos"]["module_count"] == 247
 assert p["hos"]["file_tag"] == tags["hos"]
@@ -671,7 +676,7 @@ for name, count in (("aosp16", 247), ("aosp17", 226)):
 assert p["aosp17"]["module_vermagic"] is None
 PY
 then
-    pass "the profile manifest declares universal, HyperOS, two AOSP profiles and two pinned OSS module sources with distinct file tags"
+    pass "the profile manifest declares universal, HyperOS, two AOSP profiles and pinned OSS + LineageOS 24 module sources with distinct file tags"
 else
     fail "the profile manifest is missing a required profile, file tag or pinned baseline"
 fi

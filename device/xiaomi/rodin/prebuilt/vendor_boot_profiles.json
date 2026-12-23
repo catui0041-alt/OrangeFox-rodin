@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Firmware vendor_boot profiles for rodin: universal (all-in-one HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS across GKI 6.6.77-6.6.143+), one unified HyperOS profile (hos), plus separate aosp16 and aosp17 profiles (8 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, module count/vermagic, and stock AVB footer fingerprint. The universal profile additionally pins its rexprjkt OSS module-source CPIO archives. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
+  "note": "Firmware vendor_boot profiles for rodin: universal (all-in-one HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS + LineageOS 24 across GKI 6.6.77-6.6.143+), one unified HyperOS profile (hos), plus separate aosp16 and aosp17 profiles (8 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, module count/vermagic, and stock AVB footer fingerprint. The universal profile additionally pins its rexprjkt OSS and LineageOS 24 module-source CPIO archives. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
   "shared_dtb": {
     "path": "prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped",
     "sha256": "3417cb52607069aa942da6d7d323886cd753d2ea181783d0c05f1f12861d9cc6",
@@ -28,6 +28,16 @@
       "platform_cpio_sha256": "18e847a147ce8a864bb2040d8a4713f58c926651cb26bc2448eb8b01c76e7f19",
       "module_count": 225,
       "module_vermagic": "6.6.143-android15-8-ge6c23f621ca6-4k"
+    },
+    "lineage24": {
+      "title": "LineageOS 24.0 (GKI 6.6.143) kernel modules",
+      "source_description": "Unofficial LineageOS 24.0 rodin vendor_boot (2026-12-19 build, kernel 6.6.143-android15-8-ge73c6b29af13-4k)",
+      "source_vendor_boot_sha256": "628f682b0c348b63096d3cd2b063789dadea478a5faa344393f357f0d67eb85d",
+      "platform": "prebuilt/profiles/lineage24/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "a4b34cac5d148f37309defad81b007566fcb587980ccd6ea2c95f99abe34c15d",
+      "module_count": 225,
+      "module_vermagic": "6.6.143-android15-8-ge73c6b29af13-4k"
     }
   },
   "legacy_hos_baselines": [
@@ -40,9 +50,9 @@
   ],
   "profiles": {
     "universal": {
-      "title": "Universal All-in-One (HyperOS + AOSP 16/17 + rexprjkt OSS)",
+      "title": "Universal All-in-One (HyperOS + AOSP 16/17 + rexprjkt OSS + LineageOS 24)",
       "os": "Universal",
-      "os_version": "HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS (GKI 6.6.77–6.6.143+)",
+      "os_version": "HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS + LineageOS 24 (GKI 6.6.77–6.6.143+)",
       "region": "universal",
       "kind": "universal",
       "file_tag": "Universal",
@@ -57,9 +67,10 @@
       ],
       "module_sources": [
         "oss16",
-        "oss17"
+        "oss17",
+        "lineage24"
       ],
-      "module_count": 721,
+      "module_count": 946,
       "module_vermagic": null,
       "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys"
     },

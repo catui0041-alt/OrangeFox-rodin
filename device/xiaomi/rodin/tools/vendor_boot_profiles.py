@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Profile manifest and validation for rodin vendor_boot packing.
 
-Each firmware profile (HyperOS 3/4 Global/CN and AOSP 16/17) pins the exact
+Each firmware profile (HyperOS 3/4 Global/CN, AOSP 16/17 and the universal
+all-in-one with rexprjkt OSS + LineageOS 24 module sources) pins the exact
 stock vendor_boot image, platform ramdisk CPIO, kernel module count/vermagic and
 stock AVB footer fingerprint it came from.  The packer must never substitute
 another profile's baseline.
@@ -373,11 +374,11 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
             for ms_id in profile.get("module_sources", [])
         }
         missing_module_sources = sorted(
-            {"oss16", "oss17"} - set(module_source_bytes)
+            {"oss16", "oss17", "lineage24"} - set(module_source_bytes)
         )
         if missing_module_sources:
             raise ProfileError(
-                f"{profile_id}: missing required OSS module source(s): "
+                f"{profile_id}: missing required module source(s): "
                 f"{', '.join(missing_module_sources)}"
             )
         try:
@@ -385,6 +386,7 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
                 hos_cpio, aosp17_cpio, aosp16_cpio,
                 oss16_cpio=module_source_bytes["oss16"],
                 oss17_cpio=module_source_bytes["oss17"],
+                lineage24_cpio=module_source_bytes["lineage24"],
             )
         except ValueError as exc:
             raise ProfileError(f"{profile_id}: universal platform build failed: {exc}") from exc

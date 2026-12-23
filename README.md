@@ -54,7 +54,7 @@ rodin ليس جهاز recovery تقليدي:
 ### إصدارات OrangeFox (4 ملفات تعريف = 8 صور مع AVB)
 
 يدعم OrangeFox الآن 4 ملفات تعريف مثبّتة بالبصمات:
-- `universal`: نسخة شاملة تجمع وحدات HyperOS 3/4 (`6.6.118`) وrexprjkt OSS 16.2 (`6.6.89`) وAOSP 17/OSS 17.0 (`6.6.143`) في منصة واحدة (721 وحدة)، مع وحدتي `panel-o10` المصححتين من AOSP 16 لمجلد `6.6.118`، ودعم صريح لـrexprjkt OSS عبر مصادر وحدات مثبّتة (`oss16` و`oss17`) وقوائم تحميل خاصة بها؛ التغطية ثابتة/محلية فقط ولم تُختبر على العتاد.
+- `universal`: نسخة شاملة تجمع وحدات HyperOS 3/4 (`6.6.118`) وrexprjkt OSS 16.2 (`6.6.89`) وAOSP 17/OSS 17.0 (`6.6.143`) وLineageOS 24 (`6.6.143-android15-8-ge73c6b29af13-4k`) في منصة واحدة (946 وحدة)، مع وحدتي `panel-o10` المصححتين من AOSP 16 لمجلد `6.6.118`، ودعم صريح لـrexprjkt OSS وLineageOS 24 عبر مصادر وحدات مثبّتة (`oss16` و`oss17` و`lineage24`) وقوائم تحميل خاصة بها؛ التغطية ثابتة/محلية فقط ولم تُختبر على العتاد.
 - `hos`: نسخة HyperOS موحدة تغطي HyperOS 3/4 Global وChina على أنوية Android 15 GKI 6.6 (مبنية على خط الأساس ذي 247 وحدة).
 - `aosp16`: نسخة منفصلة لـ AOSP 16 (Lunaris AOSP 3.14).
 - `aosp17`: نسخة منفصلة لـ AOSP 17 (PixelOS 17.0).
@@ -90,7 +90,7 @@ device/xiaomi/rodin/
     ├── vendor_ramdisk.py       فكّ lz4 + قراءة cpio ببايثون خالص (بدون tools)
     ├── collect-blobs.sh        جمع الـ blobs + الوحدات (+ --check)
     ├── import-aosp-vendor-boot.sh  استيراد platform الـ AOSP + bootconfig من روم
-    ├── vendor_boot_profiles.py التحقق من ملفات التعريف (hos وaosp16 وaosp17) ومصادر OSS المثبّتة
+    ├── vendor_boot_profiles.py التحقق من ملفات التعريف (universal وhos وaosp16 وaosp17) ومصادر OSS وLineageOS 24 المثبّتة
     ├── make-vendor-boot.sh     المسار القديم (HOS/AOSP × AVB) + حماية الحجم
     └── make-orangefox-vendor-boot.sh  تجميع vendor_boot لـ OrangeFox
 .github/workflows/pbrp-build.yml      البناء السحابي لـ PBRP

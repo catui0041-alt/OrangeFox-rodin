@@ -313,13 +313,13 @@ class OrangeFoxPackerTests(unittest.TestCase):
             self.assertEqual(patched17_dtb, stock17.dtb_blob)
             self.assertEqual(len(patched17_dtb), 447811)
 
-    def test_universal_profile_combines_hos_oss_and_aosp17_modules_and_dual_fstabs(self) -> None:
+    def test_universal_profile_combines_all_sources_and_dual_fstabs(self) -> None:
         result = self.run_script("--profile", "universal", "--no-avb", "--strip-avb-fstab")
         self.assertEqual(result.returncode, 0, result.stderr)
         image = self.images / "OrangeFox-rodin-Universal-AVB-DISABLED.img"
         self.assertTrue(image.is_file())
         verified = vbp.verify_image("universal", str(image), "DISABLED", strip_avb=True)
-        self.assertEqual(verified["module_count"], 721)
+        self.assertEqual(verified["module_count"], 946)
         out = vbt.VendorBoot(str(image))
         self.assertEqual(out.size, 67108864)
         self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")
@@ -343,9 +343,17 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertIn(b"mi_ext", fstab_hos)
         self.assertIn(b"nofail", fstab_hos)
         self.assertNotIn(b"avb", fstab_hos)
+        self.assertEqual(
+            {k for k in files if not k.startswith("lib/modules/")},
+            {
+                "first_stage_ramdisk/fstab.mt6899",
+                "first_stage_ramdisk/system/etc/fstab.mt6899",
+            },
+        )
         hos_dir = "lib/modules/6.6.118-android15-8-gb0395fa07b32-4k/"
         oss16_dir = "lib/modules/6.6.89-android15-8-g03fb7c87b0b5-4k/"
         a17_dir = "lib/modules/6.6.143-android15-8-ge6c23f621ca6-4k/"
+        lineage_dir = "lib/modules/6.6.143-android15-8-ge73c6b29af13-4k/"
         self.assertEqual(
             sum(1 for k in files if k.startswith(hos_dir) and k.endswith(".ko")), 247
         )
@@ -355,7 +363,10 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertEqual(
             sum(1 for k in files if k.startswith(a17_dir) and k.endswith(".ko")), 226
         )
-        for release_dir in (hos_dir, oss16_dir, a17_dir):
+        self.assertEqual(
+            sum(1 for k in files if k.startswith(lineage_dir) and k.endswith(".ko")), 225
+        )
+        for release_dir in (hos_dir, oss16_dir, a17_dir, lineage_dir):
             self.assertNotIn(b"/lib/modules/", files[release_dir + "modules.dep"])
 
         def modules_of(profile: str) -> dict[str, bytes]:
@@ -374,6 +385,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
         aosp17_modules = modules_of("aosp17")
         oss16_modules = modules_of("oss16")
         oss17_modules = modules_of("oss17")
+        lineage24_modules = modules_of("lineage24")
         for panel_name in (
             "panel-o10-36-02-0b-dsc-vdo.ko",
             "panel-o10-42-02-0a-dsc-vdo.ko",
@@ -443,36 +455,78 @@ class OrangeFoxPackerTests(unittest.TestCase):
                 if name.strip():
                     self.assertIn(name, output_lines)
 
+        # LineageOS 24 uses its own exact 6.6.143 release directory with its
+        # module bytes and stock metadata preserved verbatim (only modules.dep
+        # prefixes become relative). It has no scp.ko and none of its touch
+        # modules carry the OSS16 guarded SCP symbols, so no guard is applied.
+        import build_universal_platform_cpio as bupc
+        self.assertEqual(files[lineage_dir + "modules.load"],
+                         lineage24_modules["lib/modules/modules.load"])
+        self.assertEqual(files[lineage_dir + "modules.load.recovery"],
+                         lineage24_modules["lib/modules/modules.load.recovery"])
+        self.assertEqual(files[lineage_dir + "modules.alias"],
+                         lineage24_modules["lib/modules/modules.alias"])
+        self.assertEqual(files[lineage_dir + "modules.softdep"],
+                         lineage24_modules["lib/modules/modules.softdep"])
+        self.assertEqual(
+            files[lineage_dir + "modules.dep"],
+            bupc.rewrite_modules_dep_relative(
+                lineage24_modules["lib/modules/modules.dep"]
+            ),
+        )
+        lineage_kos = [
+            n for n in lineage24_modules
+            if n.startswith("lib/modules/") and n.endswith(".ko")
+        ]
+        self.assertEqual(len(lineage_kos), 225)
+        self.assertNotIn("lib/modules/scp.ko", lineage24_modules)
+        for source_path in lineage_kos:
+            basename = source_path.rsplit("/", 1)[1]
+            self.assertEqual(files[lineage_dir + basename],
+                             lineage24_modules[source_path])
+        for name, symbols in prm.MODULE_TARGETS.items():
+            if name not in lineage24_modules:
+                continue
+            offsets = prm.find_elf64_symbol_file_offsets(
+                lineage24_modules[f"lib/modules/{name}"], set(symbols)
+            )
+            self.assertEqual(offsets, {}, name)
+
     def test_module_source_archive_pins_are_enforced(self) -> None:
         manifest = vbp.load_manifest()
-        base = dict(manifest["module_sources"]["oss16"])
-        with tempfile.TemporaryDirectory(prefix="rodin-oss-source-") as tmp:
-            bad_sha = dict(base, platform_cpio_sha256="0" * 64)
-            with self.assertRaisesRegex(vbp.ProfileError, "CPIO SHA-256"):
-                vbp._materialize_module_source(
-                    DEVICE, bad_sha, Path(tmp), "oss16"
-                )
-            bad_count = dict(base, module_count=247)
-            with self.assertRaisesRegex(vbp.ProfileError, "expected 247"):
-                vbp._materialize_module_source(
-                    DEVICE, bad_count, Path(tmp), "oss16"
-                )
-            bad_vermagic = dict(base, module_vermagic="6.6.77-android15-8-test")
-            with self.assertRaisesRegex(vbp.ProfileError, "vermagics"):
-                vbp._materialize_module_source(
-                    DEVICE, bad_vermagic, Path(tmp), "oss16"
-                )
+        for source_id in ("oss16", "oss17", "lineage24"):
+            base = dict(manifest["module_sources"][source_id])
+            with tempfile.TemporaryDirectory(prefix=f"rodin-{source_id}-source-") as tmp:
+                bad_sha = dict(base, platform_cpio_sha256="0" * 64)
+                with self.assertRaisesRegex(vbp.ProfileError, "CPIO SHA-256"):
+                    vbp._materialize_module_source(
+                        DEVICE, bad_sha, Path(tmp), source_id
+                    )
+                bad_count = dict(base, module_count=base["module_count"] - 1)
+                with self.assertRaisesRegex(
+                    vbp.ProfileError, f"expected {base['module_count'] - 1}"
+                ):
+                    vbp._materialize_module_source(
+                        DEVICE, bad_count, Path(tmp), source_id
+                    )
+                bad_vermagic = dict(base, module_vermagic="6.6.77-android15-8-test")
+                with self.assertRaisesRegex(vbp.ProfileError, "vermagics"):
+                    vbp._materialize_module_source(
+                        DEVICE, bad_vermagic, Path(tmp), source_id
+                    )
 
-    def test_metadata_synthesis_matches_stock_aosp17_semantics(self) -> None:
+    def _assert_stock_metadata_matches_synthesized(
+        self, profile: str, label: str, expected_modules: int
+    ) -> None:
         import collections
         import build_universal_platform_cpio as bupc
 
         raw = subprocess.check_output(
             ["zstd", "-d", "-q", "-c",
-             str(DEVICE / "prebuilt/profiles/aosp17/platform.cpio.zst")]
+             str(DEVICE / f"prebuilt/profiles/{profile}/platform.cpio.zst")]
         )
         files = bupc._index_cpio(raw)
-        modules = bupc._extract_modules(files, "aosp17", 226)
+        modules = bupc._extract_modules(files, label, expected_modules)
         synth = bupc.synthesize_module_metadata(modules)
         stock_dep = bupc.rewrite_modules_dep_relative(
             files["lib/modules/modules.dep"]
@@ -513,6 +567,12 @@ class OrangeFoxPackerTests(unittest.TestCase):
             )),
             collections.Counter(lines_without_header(synth["modules.softdep"])),
         )
+
+    def test_metadata_synthesis_matches_stock_aosp17_semantics(self) -> None:
+        self._assert_stock_metadata_matches_synthesized("aosp17", "aosp17", 226)
+
+    def test_metadata_synthesis_matches_stock_lineage24_semantics(self) -> None:
+        self._assert_stock_metadata_matches_synthesized("lineage24", "lineage24", 225)
 
     def test_refuses_a_recovery_root_without_essentials(self) -> None:
         (self.root / "system/bin/adbd").unlink()

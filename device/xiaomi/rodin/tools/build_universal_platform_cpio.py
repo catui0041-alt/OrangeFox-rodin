@@ -2,7 +2,7 @@
 """Build a unified multi-kernel platform CPIO for Xiaomi rodin (MT6899).
 
 Combines the verified HyperOS (6.6.118-android15-8), rexprjkt OSS 16.2
-(6.6.89-android15-8) and shared AOSP 17 / rexprjkt OSS 17.0
+(6.6.89-android15-8), shared AOSP 17 / rexprjkt OSS 17.0 and LineageOS 24
 (6.6.143-android15-8) kernel module sets under versioned subdirectories in
 `/lib/modules/<uname -r>/`, with relative `modules.dep` paths so AOSP's
 `first_stage_init` + `libmodprobe` can resolve dependencies inside whichever
@@ -39,6 +39,13 @@ OSS support is explicit:
     lists are subsets of the AOSP 17 lists).  Kernel module dependency metadata
     is synthesized deterministically from ELF symbol provider/consumer sets and
     `.modinfo` aliases/softdeps for both OSS-aware directories.
+  * LineageOS 24.0 ships its own `6.6.143` release directory
+    (`6.6.143-android15-8-ge73c6b29af13-4k`) because first_stage_init selects
+    the exact `uname -r` directory and the vermagic differs from AOSP/OSS 17.
+    All 225 Lineage modules are byte-preserved and its stock load lists,
+    aliases and softdeps are kept; only modules.dep prefixes are rewritten to
+    relative paths.  Lineage's first-stage userspace files (linker64, libc,
+    fsck and its shorter fstab) are intentionally not copied into the output.
 
 Module entries are interleaved by basename across the release directories;
 this keeps the zstd-compressed platform ramdisk comfortably below the combined
@@ -66,8 +73,9 @@ CPIO_MAGIC = b"070701"
 HOS_RELEASE = "6.6.118-android15-8-gb0395fa07b32-4k"
 OSS16_RELEASE = "6.6.89-android15-8-g03fb7c87b0b5-4k"
 AOSP17_RELEASE = "6.6.143-android15-8-ge6c23f621ca6-4k"
+LINEAGE_RELEASE = "6.6.143-android15-8-ge73c6b29af13-4k"
 A17_XM_POWER_VERMAGIC = "6.6.162-android15-8-g824580839cbc-dirty-4k"
-RELEASES = (HOS_RELEASE, OSS16_RELEASE, AOSP17_RELEASE)
+RELEASES = (HOS_RELEASE, OSS16_RELEASE, AOSP17_RELEASE, LINEAGE_RELEASE)
 VERMAGIC_RE = re.compile(rb"vermagic=([^\x00\n ]+)")
 MODULE_META_FILES = (
     "modules.alias",
@@ -463,14 +471,18 @@ def build_universal_platform_cpio(
     aosp16_cpio: bytes | None = None,
     oss16_cpio: bytes | None = None,
     oss17_cpio: bytes | None = None,
+    lineage24_cpio: bytes | None = None,
 ) -> tuple[bytes, dict[str, object]]:
     """Synthesize the deterministic universal multi-kernel platform CPIO."""
-    if oss16_cpio is None or oss17_cpio is None:
-        raise ValueError("universal platform requires both oss16 and oss17 module sources")
+    if oss16_cpio is None or oss17_cpio is None or lineage24_cpio is None:
+        raise ValueError(
+            "universal platform requires oss16, oss17 and lineage24 module sources"
+        )
     hos_files = _index_cpio(hos_cpio)
     aosp17_files = _index_cpio(aosp17_cpio)
     oss16_files = _index_cpio(oss16_cpio)
     oss17_files = _index_cpio(oss17_cpio)
+    lineage24_files = _index_cpio(lineage24_cpio)
 
     panel_modules_source = "hos"
     if aosp16_cpio is not None:
@@ -497,6 +509,7 @@ def build_universal_platform_cpio(
     aosp17_modules = _extract_modules(aosp17_files, AOSP17_RELEASE, 226)
     oss16_modules = _extract_modules(oss16_files, "oss16", 248)
     oss17_modules = _extract_modules(oss17_files, "oss17", 225)
+    lineage24_modules = _extract_modules(lineage24_files, "lineage24", 225)
     _validate_module_vermagics(hos_modules, {HOS_RELEASE: 247}, "hos")
     _validate_module_vermagics(
         aosp17_modules,
@@ -505,6 +518,9 @@ def build_universal_platform_cpio(
     )
     _validate_module_vermagics(oss16_modules, {OSS16_RELEASE: 248}, "oss16")
     _validate_module_vermagics(oss17_modules, {AOSP17_RELEASE: 225}, "oss17")
+    _validate_module_vermagics(
+        lineage24_modules, {LINEAGE_RELEASE: 225}, "lineage24"
+    )
 
     if not set(oss17_modules) <= set(aosp17_modules):
         extra = sorted(set(oss17_modules) - set(aosp17_modules))
@@ -525,6 +541,7 @@ def build_universal_platform_cpio(
     for release, src_files, label in (
         (HOS_RELEASE, hos_files, "hos"),
         (AOSP17_RELEASE, aosp17_files, "aosp17"),
+        (LINEAGE_RELEASE, lineage24_files, "lineage24"),
     ):
         for meta_name in MODULE_META_FILES:
             if f"lib/modules/{meta_name}" not in src_files:
@@ -551,6 +568,19 @@ def build_universal_platform_cpio(
     shared_load_names = _validate_load_list(shared_load, "shared modules.load", shared_modules)
     shared_recovery_names = _validate_load_list(
         shared_recovery, "shared modules.load.recovery", shared_modules
+    )
+
+    lineage_load = lineage24_files.get("lib/modules/modules.load")
+    lineage_recovery = lineage24_files.get("lib/modules/modules.load.recovery")
+    if lineage_load is None or lineage_recovery is None:
+        raise ValueError(
+            "lineage24 module source must carry modules.load and modules.load.recovery"
+        )
+    lineage_load_names = _validate_load_list(
+        lineage_load, "lineage24 modules.load", lineage24_modules
+    )
+    lineage_recovery_names = _validate_load_list(
+        lineage_recovery, "lineage24 modules.load.recovery", lineage24_modules
     )
     for label, oss_names, shared_names in (
         ("modules.load", oss17_load_names, shared_load_names),
@@ -588,6 +618,24 @@ def build_universal_platform_cpio(
     shared_meta["modules.load.recovery"] = shared_recovery
     _validate_metadata(shared_modules, shared_meta, AOSP17_RELEASE)
 
+    # LineageOS 24 does not ship scp.ko and its touch modules contain none of
+    # the SCP symbols guarded in OSS16, so its bytes can be preserved verbatim.
+    if "scp.ko" in lineage24_modules:
+        raise ValueError(
+            "lineage24 source unexpectedly contains scp.ko; review recovery guards"
+        )
+    for lineage_guard_target, lineage_guard_symbols in prm.MODULE_TARGETS.items():
+        if lineage_guard_target not in lineage24_modules:
+            continue
+        offsets = prm.find_elf64_symbol_file_offsets(
+            lineage24_modules[lineage_guard_target], set(lineage_guard_symbols)
+        )
+        if offsets:
+            raise ValueError(
+                f"lineage24 {lineage_guard_target} contains guarded SCP symbol(s): "
+                f"{', '.join(sorted(offsets))}"
+            )
+
     hos_meta: dict[str, bytes] = {}
     for meta_name in MODULE_META_FILES:
         payload = hos_files[f"lib/modules/{meta_name}"]
@@ -596,15 +644,25 @@ def build_universal_platform_cpio(
         hos_meta[meta_name] = payload
     _validate_metadata(hos_modules, hos_meta, HOS_RELEASE)
 
+    lineage_meta: dict[str, bytes] = {}
+    for meta_name in MODULE_META_FILES:
+        payload = lineage24_files[f"lib/modules/{meta_name}"]
+        if meta_name == "modules.dep":
+            payload = rewrite_modules_dep_relative(payload)
+        lineage_meta[meta_name] = payload
+    _validate_metadata(lineage24_modules, lineage_meta, LINEAGE_RELEASE)
+
     module_sets = {
         HOS_RELEASE: hos_modules,
         OSS16_RELEASE: oss16_guarded,
         AOSP17_RELEASE: shared_modules,
+        LINEAGE_RELEASE: lineage24_modules,
     }
     meta_sets = {
         HOS_RELEASE: hos_meta,
         OSS16_RELEASE: oss16_meta,
         AOSP17_RELEASE: shared_meta,
+        LINEAGE_RELEASE: lineage_meta,
     }
 
     out = bytearray()
@@ -664,7 +722,12 @@ def build_universal_platform_cpio(
     ]
     if top_level_kos:
         raise ValueError(f"universal platform has top-level .ko entries: {top_level_kos[:5]}")
-    expected_counts = {HOS_RELEASE: 247, OSS16_RELEASE: 248, AOSP17_RELEASE: 226}
+    expected_counts = {
+        HOS_RELEASE: 247,
+        OSS16_RELEASE: 248,
+        AOSP17_RELEASE: 226,
+        LINEAGE_RELEASE: 225,
+    }
     if counts != expected_counts:
         raise ValueError(f"universal module counts {counts} != {expected_counts}")
     for release, expected_ko in expected_counts.items():
@@ -700,6 +763,11 @@ def build_universal_platform_cpio(
             "modules.load": len(oss17_load_names),
             "modules.load.recovery": len(oss17_recovery_names),
         },
+        "lineage24_modules": len(lineage24_modules),
+        "lineage24_load_coverage": {
+            "modules.load": len(lineage_load_names),
+            "modules.load.recovery": len(lineage_recovery_names),
+        },
         "guarded_modules": sorted(prm.MODULE_TARGETS),
         "guard_notes": len(guard_notes),
     }
@@ -729,6 +797,13 @@ def main(argv: list[str] | None = None) -> int:
         metavar="CPIO",
         help="Uncompressed rexprjkt OSS 17.0 module-source CPIO (225 shared modules + load lists)",
     )
+    ap.add_argument(
+        "--lineage24",
+        dest="lineage24_cpio",
+        required=True,
+        metavar="CPIO",
+        help="Uncompressed LineageOS 24.0 module-source CPIO (225 modules + metadata)",
+    )
     ap.add_argument("output_cpio", help="Output universal platform CPIO path")
     args = ap.parse_args(argv)
 
@@ -737,9 +812,11 @@ def main(argv: list[str] | None = None) -> int:
     aosp16_bytes = Path(args.aosp16_cpio).read_bytes() if args.aosp16_cpio else None
     oss16_bytes = Path(args.oss16_cpio).read_bytes()
     oss17_bytes = Path(args.oss17_cpio).read_bytes()
+    lineage24_bytes = Path(args.lineage24_cpio).read_bytes()
     result, stats = build_universal_platform_cpio(
         hos_bytes, aosp17_bytes, aosp16_bytes,
         oss16_cpio=oss16_bytes, oss17_cpio=oss17_bytes,
+        lineage24_cpio=lineage24_bytes,
     )
     Path(args.output_cpio).write_bytes(result)
     print(

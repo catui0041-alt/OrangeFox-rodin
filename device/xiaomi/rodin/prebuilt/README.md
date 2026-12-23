@@ -12,7 +12,8 @@ cross-revision module loading is not proven and the loader stays disabled unless
 explicitly authorized.
 
 The rexprjkt OSS 16.2 and 17.0 module-source archives under `profiles/oss16/`
-and `profiles/oss17/` are separate, explicitly pinned inputs consumed only by
+and `profiles/oss17/`, and the LineageOS 24 module-source archive under
+`profiles/lineage24/`, are separate, explicitly pinned inputs consumed only by
 the `universal` profile. They are not stock firmware baselines and carry no
 stock image, DTB, bootconfig or AVB identity.
 
@@ -28,17 +29,19 @@ identity** and must never be used to guess a profile's footer.
 
 | Profile | Firmware | Stock `vendor_boot` SHA-256 | Platform CPIO SHA-256 | Modules / vermagic |
 |---|---|---|---|---|
-| `universal` | Universal All-in-One (HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS, GKI 6.6) | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | synthesized from `hos` + `aosp16` + `aosp17` + `oss16` + `oss17` | 721 / mixed (`6.6.118`: 247, `6.6.89`: 248, `6.6.143`: 226) |
+| `universal` | Universal All-in-One (HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS + LineageOS 24, GKI 6.6) | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | synthesized from `hos` + `aosp16` + `aosp17` + `oss16` + `oss17` + `lineage24` | 946 / mixed (`6.6.118`: 247, `6.6.89`: 248, `6.6.143` AOSP/OSS: 226, `6.6.143` LineageOS 24: 225) |
 | `hos` | HyperOS Unified (OS3/OS4 Global & CN, backed by `OS4.0.2.0.XOJMIXM`) | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | `4d4269ce018c1da12d082453c0fe52391d70ccb05326ad88cddf5eda9baf3a69` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
 | `aosp16` | AOSP 16 Lunaris 3.14 (`Lunaris-AOSP-3.14-20261209`) | `034e82bac386d20236956d31f3bbde13dc119590b0f75bf1f42a7d5395c8bb0f` | `e059d749c2aa71b42c1ce3ea852ee80ef521859f572fdf53c7cec6ffd15c8240` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
 | `aosp17` | AOSP 17 PixelOS 17.0 (`PixelOS_rodin-17.0-20261123`) | `157ff359628faaa85b40bbea7d3a636bcb6464fe503d275c4d526e42ec48dd65` | `85edbb110949851d1c8127dc88657ca65c948a3cf7325ba14098c99c9aec8670` | 226 / mixed (`6.6.143-android15-8-ge6c23f621ca6-4k`: 225, `6.6.162-android15-8-g824580839cbc-dirty-4k`: 1) |
 
-The `module_sources` object in the manifest pins the two rexprjkt OSS inputs:
+The `module_sources` object in the manifest pins the two rexprjkt OSS inputs
+and the LineageOS 24 input:
 
-| Source | Upstream branch / commit | CPIO SHA-256 | Modules / vermagic | Stored file |
+| Source | Upstream branch / commit or baseline | CPIO SHA-256 | Modules / vermagic | Stored file |
 |---|---|---|---|---|
 | `oss16` | `rexprjkt/android_device_xiaomi_rodin-kernel` `16.2` (`17d7bffe…`) | `31740002cc6bc0d5eccebef6515038437ca9db1e0daf5ee02e5655045ff58b1e` | 248 / `6.6.89-android15-8-g03fb7c87b0b5-4k` | `profiles/oss16/platform.cpio.zst` |
 | `oss17` | `rexprjkt/android_device_xiaomi_rodin-kernel` `17.0` (`d9a2b6ed…`) | `18e847a147ce8a864bb2040d8a4713f58c926651cb26bc2448eb8b01c76e7f19` | 225 / `6.6.143-android15-8-ge6c23f621ca6-4k` | `profiles/oss17/platform.cpio.zst` |
+| `lineage24` | Unofficial LineageOS 24.0 `rodin` vendor_boot (2026-12-19 build, source vendor_boot SHA-256 `628f682b…`) | `a4b34cac5d148f37309defad81b007566fcb587980ccd6ea2c95f99abe34c15d` | 225 / `6.6.143-android15-8-ge73c6b29af13-4k` | `profiles/lineage24/platform.cpio.zst` |
 
 Each OSS source archive contains its compiled `.ko` files plus its two
 first-stage load lists (`modules.load` from upstream `modules.load.vendor_ramdisk`
@@ -50,6 +53,16 @@ the 6.6.89 copies of `scp.ko`, `xiaomi_touch_rodin.ko`,
 `prebuilt/modules/` copies). The OSS17 source is the 225-module intersection
 with AOSP 17; AOSP 17's `xm_power.ko` is retained in the shared release
 directory.
+
+The LineageOS 24 source is extracted from that ROM's vendor_boot platform
+ramdisk. It carries the 225 `.ko` files plus Lineage's stock `modules.load`,
+`modules.load.recovery`, `modules.dep`, `modules.alias` and `modules.softdep`.
+Lineage's first-stage userspace files (`linker64`, `libc`, `fsck` and its
+shorter fstab) are deliberately excluded from the source archive. LineageOS 24
+does not ship `scp.ko`, and its touch modules contain none of the guarded SCP
+symbols, so its module bytes are preserved verbatim without ELF guards. Its
+exact `uname -r` release directory is required because AOSP `first_stage_init`
+selects `/lib/modules/<uname -r>/` with no fallback when that directory exists.
 
 The unified `hos` profile uses the 247-module `os4_global` baseline (a strict
 superset of OS3's 244 modules, sharing identical `fstab.mt6899` and wrapped DTB
@@ -100,15 +113,16 @@ images and are decompressed to disposable work directories during checks:
 | `profiles/aosp17/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst`, `bootconfig` | 64 MiB + 43,010,048 B + 28 B | 29,307,301 B + 8,887,684 B + 28 B |
 | `profiles/oss16/` | `platform.cpio.zst` | 36,615,168 B | 8,055,546 B |
 | `profiles/oss17/` | `platform.cpio.zst` | 35,621,376 B | 6,747,227 B |
+| `profiles/lineage24/` | `platform.cpio.zst` | 42,985,728 B | 8,880,549 B |
 
 `platform.cpio.zst` is the uncompressed stock type-1 CPIO from that profile's
 vendor_boot, compressed with zstd so its SHA-256 can be checked directly against
 `platform_cpio_sha256` in the manifest. `vendor_boot_stock.img.zst` must
 decompress to exactly 67,108,864 bytes with `stock_image_sha256`. The manifest
 also pins module counts/vermagics, bootconfig expectations and DTB SHA-256. For
-the two OSS module sources, `platform_cpio_sha256` pins the uncompressed
-module+load-list CPIO archive and the manifest also pins module count and single
-vermagic.
+the three module sources (`oss16`, `oss17` and `lineage24`),
+`platform_cpio_sha256` pins the uncompressed module-source CPIO archive and the
+manifest also pins module count and single vermagic.
 
 Validate all committed profile inputs without building:
 
@@ -134,8 +148,8 @@ OrangeFox-rodin-AOSP17-AVB-DISABLED.img
 ```
 
 The `universal` profile synthesizes one platform CPIO from `hos` + `aosp16` +
-`aosp17` + `oss16` + `oss17` and emits three exact-vermagic release directories
-under `/lib/modules/<uname -r>/` (721 modules total):
+`aosp17` + `oss16` + `oss17` + `lineage24` and emits four exact-vermagic
+release directories under `/lib/modules/<uname -r>/` (946 modules total):
 
 * `6.6.118-android15-8-gb0395fa07b32-4k` — 247 HyperOS modules; the AOSP 16
   `panel-o10-36-02-0b-dsc-vdo.ko` and `panel-o10-42-02-0a-dsc-vdo.ko` bytes
@@ -154,20 +168,32 @@ under `/lib/modules/<uname -r>/` (721 modules total):
   of OSS 17's two lists minus only `xm_power.ko`; `xm_power.ko` is statically
   MODVERSIONS-compatible with OSS 17's exported symbol set (all 36 undefined
   symbols and 37 CRCs covered, zero mismatches, all kernel-provided).
+* `6.6.143-android15-8-ge73c6b29af13-4k` — 225 LineageOS 24.0 modules with
+  Lineage's stock `modules.load`, `modules.load.recovery`, `modules.alias` and
+  `modules.softdep`; only `modules.dep` prefixes are rewritten to relative
+  paths. Because AOSP `first_stage_init` selects the exact `uname -r` directory
+  and does not fall back once that directory exists, this keeps the modules
+  matching LineageOS 24's kernel release. The downloaded LineageOS vendor_boot
+  is the 2026-12-19 build; the 2026-12-23 build reported in the field carries
+  the same kernel vermagic, but exact platform byte identity across those two
+  builds was not independently confirmed.
 
 For both OSS-aware directories the builder generates relative `modules.dep` from
 ELF undefined-symbol consumers and `__ksymtab_*` exports in reverse topological
 order, and generates `modules.alias`/`modules.softdep` from each module's
 `.modinfo` using libmodprobe canonical names; this was validated against stock
 AOSP 17 metadata (identical dependency sets, alias and softdep multiset). The
-HyperOS directory keeps its stock metadata with `/lib/modules/` prefixes
-rewritten to relative paths. Module CPIO entries are interleaved by basename
-across release directories to improve zstd compression; the synthesized CPIO is
-deterministically 107,534,336 bytes raw (SHA-256 `e3ed6144…`), compresses with
-`zstd -19` to about 12.95 MB (vs ~14.47 MB before OSS support), and leaves over
-5 MB of headroom under the 62 MB combined-ramdisk guard with the ~43.7 MB
-recovery fragment. All OSS compatibility conclusions are static/local-only;
-no OSS kernel or image has been hardware-tested.
+LineageOS 24 directory keeps its stock metadata (only `modules.dep` prefixes
+are rewritten to relative paths), and the HyperOS directory keeps its stock
+metadata with `/lib/modules/` prefixes rewritten to relative paths. Module CPIO
+entries are interleaved by basename across release directories to improve zstd
+compression; the synthesized CPIO is deterministically 143,287,808 bytes raw
+(SHA-256 `eef6bfc5884ddca1d7794664bf99ccee87353f1e9882304aa1ec2c4b8f215289`),
+compresses with `zstd -19` to about 12.85 MB, and leaves about 5.4 MB of
+headroom under the 62 MB combined-ramdisk guard with the ~43.7 MB recovery
+fragment. All OSS and LineageOS 24 compatibility conclusions are
+static/local-only; no OSS or LineageOS 24 kernel or image has been
+hardware-tested.
 
 * `AVB-ENABLED` keeps that profile's stock platform CPIO, stock bootconfig, the
   disposable patched stock DTB and an unsigned AVB hash footer carrying that

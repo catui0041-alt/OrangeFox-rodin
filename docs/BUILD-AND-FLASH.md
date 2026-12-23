@@ -76,7 +76,7 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 ## 3.5) صور OrangeFox الحالية (4 ملفات تعريف = 8 صور)
 
 يعتمد OrangeFox على `prebuilt/vendor_boot_profiles.json` ويبني أربعة ملفات تعريف:
-- `universal`: نسخة شاملة (HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS، GKI 6.6) تجمع وحدات `6.6.118` (247) و`6.6.89` (248) و`6.6.143` (226) مع وحدتي `panel-o10` المصححتين من AOSP 16. تدعم OSS 16.2/17.0 صراحةً عبر مصادر `oss16`/`oss17` المثبّتة في البيان، مع حماية رمزية لوحدات SCP/اللمس في مجلد OSS 16.2. التوافق مع أنوية OSS ثابت/محلي فقط ولم يُختبر على العتاد.
+- `universal`: نسخة شاملة (HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS 16.2/17.0 + LineageOS 24، GKI 6.6) تجمع وحدات `6.6.118` (247) و`6.6.89` (248) و`6.6.143` لـAOSP/OSS (226) و`6.6.143-android15-8-ge73c6b29af13-4k` لـLineageOS 24 (225) — 946 وحدة — مع وحدتي `panel-o10` المصححتين من AOSP 16. تدعم OSS 16.2/17.0 وLineageOS 24 صراحةً عبر مصادر `oss16`/`oss17`/`lineage24` المثبّتة في البيان؛ تُحفظ بيانات LineageOS الأصلية وتُعاد كتابة بادئات `modules.dep` فقط إلى مسارات نسبية، مع حماية رمزية لوحدات SCP/اللمس في مجلد OSS 16.2. التوافق مع أنوية OSS وLineageOS 24 ثابت/محلي فقط ولم يُختبر على العتاد.
 - `hos`: نسخة HyperOS موحدة (Global وChina، HyperOS 3/4، أنوية Android 15 GKI 6.6، مبنية على خط الأساس ذي 247 وحدة).
 - `aosp16`: AOSP 16 (Lunaris AOSP 3.14).
 - `aosp17`: AOSP 17 (PixelOS 17.0).
@@ -85,8 +85,8 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 
 | الصورة | متى تُستعمل |
 |---|---|
-| `OrangeFox-rodin-Universal-AVB-ENABLED.img` | HyperOS 3/4 وAOSP 16/17 وrexprjkt OSS على GKI 6.6 (AVB مفعّل) |
-| `OrangeFox-rodin-Universal-AVB-DISABLED.img` | HyperOS 3/4 وAOSP 16/17 وrexprjkt OSS على GKI 6.6 (AVB معطّل) |
+| `OrangeFox-rodin-Universal-AVB-ENABLED.img` | HyperOS 3/4 وAOSP 16/17 وrexprjkt OSS وLineageOS 24 على GKI 6.6 (AVB مفعّل) |
+| `OrangeFox-rodin-Universal-AVB-DISABLED.img` | HyperOS 3/4 وAOSP 16/17 وrexprjkt OSS وLineageOS 24 على GKI 6.6 (AVB معطّل) |
 | `OrangeFox-rodin-HyperOS-AVB-ENABLED.img` | HyperOS 3/4 Global وChina (AVB مفعّل) |
 | `OrangeFox-rodin-HyperOS-AVB-DISABLED.img` | HyperOS 3/4 Global وChina (AVB معطّل) |
 | `OrangeFox-rodin-AOSP16-AVB-ENABLED.img` | AOSP 16 (Lunaris AOSP 3.14) (AVB مفعّل) |
