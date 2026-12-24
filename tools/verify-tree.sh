@@ -365,6 +365,7 @@ ofox_missing=""
 for needle in \
     "MANIFEST_COMMIT: 64cf55fbad23f7b4677fc0b9ed6bc6e2e2cd8628" \
     "RECOVERY_COMMIT: 2a59df001b3cd201f1bcb7deda1b2ac927216467" \
+    "SYSTEM_CORE_COMMIT: 566bd81496cb8e99b2739d32397254153c43edd1" \
     "SYSTEM_VOLD_COMMIT: 0e8ed4048ff19a1d3d1e3bd9c9842229ba315dc9" \
     "VENDOR_RECOVERY_COMMIT: 428b7583b2a94df82d4031ebcc4729f847b684b5" \
     "lunch twrp_rodin-bp2a-eng" \
@@ -770,6 +771,20 @@ if grep -qF 'sih_haptic_688X/0-006b/activate' "${DEVICE_DIR}/tools/patch-orangef
     pass "the workflow applies the recovery-tree patcher for SIH haptics, legacy ar settings and full-/cache log fallback"
 else
     fail "the recovery source patcher or its workflow step is missing"
+fi
+if grep -qF 'def patch_first_stage_modules' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'Skipping release-specific kernel module dir' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'patch_first_stage_modules(root)' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py"; then
+    pass "the source patcher blocks release-specific module directories from being used as major.minor fallbacks"
+else
+    fail "the source patcher is missing the first-stage module directory fallback guard"
+fi
+if sh -n "${DEVICE_DIR}/recovery/root/system/bin/load-touch-modules.sh" 2>/dev/null &&
+   grep -qF "vermagic=[^[:space:]]*" "${DEVICE_DIR}/recovery/root/system/bin/load-touch-modules.sh" &&
+   grep -qF '[ "${_mod_vermagic}" = "${KVER}" ]' "${DEVICE_DIR}/recovery/root/system/bin/load-touch-modules.sh"; then
+    pass "the late module loader skips modules whose embedded vermagic does not match uname -r"
+else
+    fail "the late module loader can force-load release-mismatched modules"
 fi
 
 note "AOSP boot HAL supplement"

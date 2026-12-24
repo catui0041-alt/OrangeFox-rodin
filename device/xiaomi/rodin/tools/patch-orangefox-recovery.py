@@ -27,6 +27,12 @@ the recovery image is built, so the pinned commits themselves never change:
   invocation. soong_build is started with "env -i", so the Go runtime's
   memory limit otherwise never reaches it; on the 16 GB hosted runner its
   heap grew past RAM + swap and GitHub shut the VM down mid-analysis.
+* system/core/init/first_stage_init.cpp: keep full release module directory
+  names such as 6.6.118-android15-8-...-4k from being used as major.minor
+  fallbacks for a different 6.6 kernel. Exact uname -r matches and generic
+  fallback directories (for example 6.6 or 6.6-gki) keep their upstream
+  behavior; unknown custom kernels no longer force-load mismatched 6.6.118
+  modules and panic during first-stage boot.
 
 Usage: python3 patch-orangefox-recovery.py <OrangeFox source root>
 """
@@ -55,6 +61,49 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
     count = text.count(old)
     require(count == 1, f"{label}: expected exactly 1 match, found {count}")
     return text.replace(old, new, 1)
+
+
+def patch_first_stage_modules(source_root: Path) -> None:
+    """Never use a full release module directory as a major.minor fallback."""
+    path = source_root / "system/core/init/first_stage_init.cpp"
+    text = path.read_text()
+
+    marker = "rodin: a full release name such as 6.6.118-android15-8"
+    if marker not in text:
+        old = (
+            "        int dir_major = 0, dir_minor = 0;\n"
+            '        if (sscanf(entry->d_name, "%d.%d", &dir_major, &dir_minor) != 2 || dir_major != major ||\n'
+            "            dir_minor != minor) {\n"
+            "            continue;\n"
+            "        }\n"
+            "        module_dirs.emplace_back(entry->d_name);\n"
+        )
+        new = (
+            "        int dir_major = 0, dir_minor = 0, version_end = 0;\n"
+            '        if (sscanf(entry->d_name, "%d.%d%n", &dir_major, &dir_minor, &version_end) != 2 ||\n'
+            "            dir_major != major || dir_minor != minor) {\n"
+            "            continue;\n"
+            "        }\n"
+            "        // rodin: a full release name such as 6.6.118-android15-8-...-4k is only\n"
+            "        // valid for the exact uname -r handled above. Never use it as a\n"
+            "        // major.minor fallback for a different kernel build: some custom kernels\n"
+            "        // accept mismatched MODVERSIONS and then panic later in boot.\n"
+            "        const char next = entry->d_name[version_end];\n"
+            "        if (next == '.' || (next >= '0' && next <= '9')) {\n"
+            '            LOG(INFO) << "Skipping release-specific kernel module dir " << entry->d_name\n'
+            '                      << " for kernel " << uts.release;\n'
+            "            continue;\n"
+            "        }\n"
+            "        module_dirs.emplace_back(entry->d_name);\n"
+        )
+        text = replace_once(text, old, new, "first_stage_init.cpp module dir fallback")
+
+    require(marker in text, "first_stage_init.cpp missing release-dir fallback guard after patch")
+    require(
+        'sscanf(entry->d_name, "%d.%d%n"' in text,
+        "first_stage_init.cpp fallback guard was not applied correctly",
+    )
+    path.write_text(text)
 
 
 def patch_soong_gomemlimit(source_root: Path) -> None:
@@ -1132,6 +1181,7 @@ def main() -> int:
         print(f"error: {root} is not an OrangeFox source tree", file=sys.stderr)
         return 2
     try:
+        patch_first_stage_modules(root)
         patch_soong_gomemlimit(root)
         patch_events(root)
         patch_pages(root)

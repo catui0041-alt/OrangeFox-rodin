@@ -220,6 +220,7 @@ class SafetyTests(unittest.TestCase):
             work_path = Path(work)
             mod_dir = work_path / "mods"
             mod_dir.mkdir()
+            kver = "6.6.142-custom"
             for mod in (
                 "xiaomi_touch_rodin",
                 "scp",
@@ -229,7 +230,9 @@ class SafetyTests(unittest.TestCase):
                 "p73",
                 "si_haptic",
             ):
-                (mod_dir / f"{mod}.ko").write_bytes(b"fake-ko")
+                (mod_dir / f"{mod}.ko").write_bytes(
+                    b"fake-ko\0vermagic=" + kver.encode() + b" SMP preempt mod_unload\n"
+                )
             proc_mods = work_path / "proc_modules"
             proc_mods.write_text("scp 1234 0 - Live 0x0\n")
             import shutil
@@ -256,7 +259,7 @@ class SafetyTests(unittest.TestCase):
                 "RODIN_MODULE_DIRS": str(mod_dir),
                 "RODIN_INSMOD": str(fake_insmod),
                 "RODIN_SETPROP": str(fake_setprop),
-                "RODIN_KVER": "6.6.142-custom",
+                "RODIN_KVER": kver,
                 "RODIN_HAPTIC_ACTIVATE": str(haptic_node),
                 "RODIN_HAPTIC_WAIT_ATTEMPTS": "2",
                 "RODIN_HAPTIC_WAIT_STEP": "0.01",
@@ -289,6 +292,74 @@ class SafetyTests(unittest.TestCase):
             self.assertEqual(res_haptics_missing.returncode, 0, res_haptics_missing.stderr)
             self.assertIn("vendor.rodin.haptics.ready=0", props.read_text())
             self.assertIn("missing", log.read_text())
+
+    def test_module_loader_skips_mismatched_vermagic_even_in_earlier_dirs(self):
+        loader = TOOLS.parent / "recovery/root/system/bin/load-touch-modules.sh"
+        old_kver = "6.6.118-android15-8-gb0395fa07b32-4k"
+        running_kver = "6.6.165-Quantum-g7896c29bfea4-4k"
+        with tempfile.TemporaryDirectory() as work:
+            work_path = Path(work)
+            stale_dir = work_path / "stale-platform"
+            vendor_dir = work_path / "vendor_dlkm"
+            stale_dir.mkdir()
+            vendor_dir.mkdir()
+            stale_payload = (
+                b"stale-ko\0vermagic=" + old_kver.encode() + b" SMP preempt mod_unload\n"
+            )
+            running_payload = (
+                b"running-ko\0vermagic=" + running_kver.encode() + b" SMP preempt mod_unload\n"
+            )
+            for mod in (
+                "scp",
+                "xiaomi_touch_rodin",
+                "goodix_core_rodin",
+                "focaltech_touch_rodin",
+                "nxp_i2c",
+                "p73",
+            ):
+                (stale_dir / f"{mod}.ko").write_bytes(stale_payload)
+            # The later directory has matching copies for two of the targets.
+            (vendor_dir / "scp.ko").write_bytes(running_payload)
+            (vendor_dir / "nxp_i2c.ko").write_bytes(running_payload)
+            proc_mods = work_path / "proc_modules"
+            proc_mods.write_text("")
+            import shutil
+            sh_bin = shutil.which("sh") or "/bin/sh"
+            recorded = work_path / "insmod.calls"
+            fake_insmod = work_path / "fake_insmod.sh"
+            fake_insmod.write_text(f"#!{sh_bin}\necho \"$1\" >> \"{recorded}\"\n")
+            fake_insmod.chmod(0o755)
+            props = work_path / "props.calls"
+            fake_setprop = work_path / "fake_setprop.sh"
+            fake_setprop.write_text(f"#!{sh_bin}\necho \"$1=$2\" >> \"{props}\"\n")
+            fake_setprop.chmod(0o755)
+            log = work_path / "diag.log"
+            env = {
+                **os.environ,
+                "RODIN_MODULE_LOG": str(log),
+                "RODIN_PROC_MODULES": str(proc_mods),
+                "RODIN_MODULE_DIRS": f"{stale_dir} {vendor_dir}",
+                "RODIN_INSMOD": str(fake_insmod),
+                "RODIN_SETPROP": str(fake_setprop),
+                "RODIN_KVER": running_kver,
+            }
+            res = subprocess.run(
+                ["sh", str(loader), "load"], capture_output=True, text=True, env=env
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            calls = [Path(line) for line in recorded.read_text().splitlines()]
+            self.assertEqual(
+                calls, [vendor_dir / "scp.ko", vendor_dir / "nxp_i2c.ko"]
+            )
+            log_text = log.read_text()
+            self.assertIn(
+                f"skip scp: vermagic '{old_kver}' != kernel '{running_kver}'", log_text
+            )
+            self.assertIn("skip goodix_core_rodin: vermagic", log_text)
+            self.assertIn(f"ok   scp <- {vendor_dir / 'scp.ko'}", log_text)
+            self.assertIn(f"ok   nxp_i2c <- {vendor_dir / 'nxp_i2c.ko'}", log_text)
+            self.assertIn("miss xiaomi_touch_rodin", log_text)
+            self.assertIn("vendor.rodin.modules.ready=1", props.read_text())
 
     def test_mitee_rc_mounts_persist_ro_and_stages_services_after_tee_supplicant(self):
         mitee = (TOOLS.parent / "recovery/root/init.recovery.mitee.rc").read_text()

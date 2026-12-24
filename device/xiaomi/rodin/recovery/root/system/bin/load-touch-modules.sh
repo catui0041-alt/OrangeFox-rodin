@@ -18,9 +18,11 @@
 #   late           — delayed, size-bounded recovery diagnostic snapshot.
 #
 # Kernel compatibility:
-#   Prefers modules matching the running kernel release (/lib/modules/<uname -r>)
-#   or mounted /vendor_dlkm/lib/modules, falling back to the bundled Android 15
-#   GKI 6.6 MODVERSIONS modules in /lib/modules.
+#   Only loads a .ko whose embedded vermagic release exactly matches
+#   uname -r. Searches /lib/modules/<uname -r>, mounted
+#   /vendor_dlkm/lib/modules and flat /lib/modules in that order; stale or
+#   release-mismatched copies are logged and skipped instead of being
+#   force-loaded into a custom kernel.
 
 MODE="${1:-load}"
 LOG="${RODIN_MODULE_LOG:-/tmp/rodin-recovery-diag.log}"
@@ -110,13 +112,22 @@ is_loaded() {
     return 1
 }
 
+module_vermagic() {
+    _mod_vm_line="$(grep -a -o 'vermagic=[^[:space:]]*' "$1" 2>/dev/null | head -n 1)"
+    printf '%s' "${_mod_vm_line#vermagic=}"
+}
+
 find_module_file() {
     base="$1"
     for dir in ${MODULE_DIRS}; do
-        if [ -f "${dir}/${base}.ko" ]; then
-            printf '%s\n' "${dir}/${base}.ko"
+        _mod_candidate="${dir}/${base}.ko"
+        [ -f "${_mod_candidate}" ] || continue
+        _mod_vermagic="$(module_vermagic "${_mod_candidate}")"
+        if [ "${_mod_vermagic}" = "${KVER}" ]; then
+            printf '%s\n' "${_mod_candidate}"
             return 0
         fi
+        log "skip ${base}: vermagic '${_mod_vermagic:-missing}' != kernel '${KVER}' (${_mod_candidate})"
     done
     return 1
 }

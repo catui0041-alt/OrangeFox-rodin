@@ -21,9 +21,10 @@ version mismatch and the combined zstd ramdisk stays under 62 MB.
 
 For the `6.6.118` directory, the two `panel-o10` display modules are taken from
 the AOSP 16 platform when supplied: they share the same 6.6.118 vermagic and
-module layout with AOSP display patches, preventing display flicker on custom
-AOSP kernels (e.g. 6.6.144-Yuki) that fall back to the alphabetically first
-`/lib/modules/6.6*` directory.
+module layout with AOSP display patches. This release-specific directory is
+only selected by an exact `uname -r` match: patch-orangefox-recovery.py changes
+first_stage_init so it is no longer used as a major.minor fallback for another
+custom kernel (such as 6.6.144-Yuki or 6.6.165-Quantum).
 
 OSS support is explicit:
   * rexprjkt OSS 16.2 supplies its own `6.6.89` directory (248 modules, with
@@ -486,11 +487,11 @@ def build_universal_platform_cpio(
 
     panel_modules_source = "hos"
     if aosp16_cpio is not None:
-        # Custom Android 15/16/17 kernels (e.g. 6.6.144-Yuki) do not match an
-        # exact directory name, so first_stage_init sorts /lib/modules/6.6*
-        # alphabetically and picks 6.6.118. Use the AOSP-patched panel-o10
-        # drivers (same 6.6.118 vermagic, 11-byte .text patch) so custom AOSP
-        # kernels do not load unpatched HyperOS panel modules and flicker.
+        # Keep the AOSP-patched panel-o10 drivers (same 6.6.118 vermagic,
+        # 11-byte .text patch) in the 6.6.118 directory. Only an exact
+        # uname -r match selects this directory: patch_first_stage_modules()
+        # prevents first_stage_init from using it as a major.minor fallback
+        # for custom kernels such as 6.6.144-Yuki or 6.6.165-Quantum.
         aosp16_files = _index_cpio(aosp16_cpio)
         for panel_mod in AOSP16_PANEL_MODULES:
             if panel_mod not in aosp16_files:

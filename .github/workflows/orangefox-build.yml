@@ -96,6 +96,9 @@ env:
   # Android 16 base, not an OrangeFox release number.
   MANIFEST_COMMIT: 64cf55fbad23f7b4677fc0b9ed6bc6e2e2cd8628
   RECOVERY_COMMIT: 2a59df001b3cd201f1bcb7deda1b2ac927216467
+  # system/core carries the patched first_stage_init.cpp module-dir guard and
+  # is a moving branch in fox.xml; pin it so the reviewed source is patched.
+  SYSTEM_CORE_COMMIT: 566bd81496cb8e99b2739d32397254153c43edd1
   SYSTEM_VOLD_COMMIT: 0e8ed4048ff19a1d3d1e3bd9c9842229ba315dc9
   BUILD_MAKE_COMMIT: 1bffc0092f671d6fc2bd3604c56ccc30856ce4a6
   BUILD_SOONG_COMMIT: 6dc77879464584ef3f178cae622134ed0bf19e1e
@@ -349,6 +352,7 @@ jobs:
             git -C "$path" checkout --detach "$want" >/dev/null
           }
           pin bootable/recovery "${RECOVERY_COMMIT}"
+          pin system/core       "${SYSTEM_CORE_COMMIT}"
           pin system/vold       "${SYSTEM_VOLD_COMMIT}"
           pin build/make        "${BUILD_MAKE_COMMIT}"
           pin build/soong       "${BUILD_SOONG_COMMIT}"
@@ -365,6 +369,7 @@ jobs:
           }
           check .repo/manifests  "${MANIFEST_COMMIT}"
           check bootable/recovery "${RECOVERY_COMMIT}"
+          check system/core       "${SYSTEM_CORE_COMMIT}"
           check system/vold       "${SYSTEM_VOLD_COMMIT}"
           check build/make        "${BUILD_MAKE_COMMIT}"
           check build/soong       "${BUILD_SOONG_COMMIT}"
@@ -632,6 +637,7 @@ jobs:
             echo "- device tree commit: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
             echo "- manifest: ${MANIFEST_COMMIT}"
             echo "- bootable/recovery: ${RECOVERY_COMMIT}"
+            echo "- system/core: ${SYSTEM_CORE_COMMIT}"
             echo "- build/make: ${BUILD_MAKE_COMMIT}"
             echo "- build/soong: ${BUILD_SOONG_COMMIT}"
             echo "- vendor/twrp: ${VENDOR_TWRP_COMMIT}"
