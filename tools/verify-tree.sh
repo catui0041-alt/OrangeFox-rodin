@@ -69,6 +69,9 @@ required=(
     "device/xiaomi/rodin/prebuilt/profiles/oss16/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/profiles/oss17/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/profiles/lineage24/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/halcyon/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/halcyon/vendor_boot_stock.img.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/halcyon/bootconfig"
     "device/xiaomi/rodin/prebuilt/branding/nader.jpg"
     "device/xiaomi/rodin/prebuilt/branding/maintainer.png"
     "device/xiaomi/rodin/prebuilt/fonts/DejaVuSans.ttf"
@@ -628,7 +631,7 @@ note "firmware profiles"
 # static wiring; it is not hardware boot evidence.
 ofox_script="${DEVICE_DIR}/tools/make-orangefox-vendor-boot.sh"
 if python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest >/dev/null 2>&1; then
-    pass "all committed HyperOS, AOSP, OSS and LineageOS 24 profiles/module sources validate against their pinned baselines"
+    pass "all committed HyperOS, AOSP, Halcyon, OSS and LineageOS 24 profiles/module sources validate against their pinned baselines"
 else
     fail "profile manifest validation failed"
     python3 "${DEVICE_DIR}/tools/vendor_boot_profiles.py" check-manifest || true
@@ -637,9 +640,12 @@ if python3 - "${DEVICE_DIR}/prebuilt/vendor_boot_profiles.json" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 p = data["profiles"]
-expected = {"universal", "hos", "aosp16", "aosp17"}
+expected = {"universal", "hos", "aosp16", "aosp17", "halcyon"}
 assert set(p) == expected, sorted(p)
-tags = {"universal": "Universal", "hos": "HyperOS", "aosp16": "AOSP16", "aosp17": "AOSP17"}
+tags = {
+    "universal": "Universal", "hos": "HyperOS", "aosp16": "AOSP16",
+    "aosp17": "AOSP17", "halcyon": "Halcyon",
+}
 assert p["universal"]["kind"] == "universal"
 assert p["universal"]["module_count"] == 946
 assert p["universal"]["file_tag"] == tags["universal"]
@@ -675,11 +681,31 @@ for name, count in (("aosp16", 247), ("aosp17", 226)):
     assert a["module_count"] == count, name
     assert a["avb_fingerprint"], name
 assert p["aosp17"]["module_vermagic"] is None
+hal = p["halcyon"]
+assert hal["kind"] == "aosp"
+assert hal["file_tag"] == tags["halcyon"]
+assert hal["bootconfig"] == "prebuilt/profiles/halcyon/bootconfig"
+assert hal["platform"] == "prebuilt/profiles/halcyon/platform.cpio.zst"
+assert hal["stock_image"] == "prebuilt/profiles/halcyon/vendor_boot_stock.img.zst"
+assert hal["stock_image_sha256"] == "2474dd13d56cfa5c2803852108a130fae999d4f9990ce7253eb31b226bc37c83"
+assert hal["platform_cpio_sha256"] == "d3a7641a2ec517018b4e2daf4cdc629009e989a861b474dc219c02cf28d959fc"
+assert hal["module_count"] == 225
+assert hal["module_vermagic"] == "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c"
+assert hal["boot_kernel_vermagic"] == hal["module_vermagic"]
+assert hal["boot_image_sha256"] == "31b138ee67b35991d7f28564d09f8d05c6211cb104255de7f42a0833fd897221"
+assert hal["boot_image_size"] == 67108864
+assert hal["avb_fingerprint"] == "POCO/halcyon_rodin/rodin:17/CP2A.260605.016/eng.buxx:userdebug/release-keys"
 PY
 then
-    pass "the profile manifest declares universal, HyperOS, two AOSP profiles and pinned OSS + LineageOS 24 module sources with distinct file tags"
+    pass "the profile manifest declares universal, HyperOS, two AOSP profiles, Halcyon kana-vane-hota and pinned OSS + LineageOS 24 module sources with distinct file tags"
 else
     fail "the profile manifest is missing a required profile, file tag or pinned baseline"
+fi
+if grep -qF 'AOSP17|Halcyon' "${DEVICE_DIR}/recovery/root/system/bin/rodin-safety-check" &&
+   grep -qF "'AOSP17', 'Halcyon'" "${REPO_DIR}/tools/windows/rodin-flash-safety.ps1"; then
+    pass "the recovery and Windows safety checkers recognize the Halcyon profile tag"
+else
+    fail "a safety checker does not recognize the Halcyon profile tag"
 fi
 ofox_missing=""
 for needle in \
@@ -940,17 +966,32 @@ fi
 # And the platform input really has to be the firmware table that carries the
 # HyperOS mounts, not a trimmed copy of our own.
 platform_blob="${DEVICE_DIR}/prebuilt/vendor_ramdisk00"
-if [[ -s "${platform_blob}" ]] && command -v lz4 >/dev/null 2>&1 && command -v cpio >/dev/null 2>&1; then
-    if lz4 -d -f "${platform_blob}" "${HARNESS}/platform.cpio" >/dev/null 2>&1 &&
-       ( cd "${HARNESS}" && cpio -i --to-stdout --quiet 'first_stage_ramdisk/fstab.mt6899' < platform.cpio 2>/dev/null ) > "${HARNESS}/platform-fstab" &&
-       grep -q 'mi_ext' "${HARNESS}/platform-fstab" &&
-       grep -q "lowerdir=/mnt/vendor/mi_ext" "${HARNESS}/platform-fstab"; then
-        pass "prebuilt/vendor_ramdisk00 carries the HyperOS first-stage table (mi_ext + overlays)"
+if [[ -s "${platform_blob}" ]] && command -v python3 >/dev/null 2>&1; then
+    if python3 - "${platform_blob}" "${HARNESS}/platform-fstab" "${DEVICE_DIR}/tools" <<'PY'
+import sys
+from pathlib import Path
+blob, out, tools = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, tools)
+import vendor_ramdisk as vr
+payload = vr.read_blob(str(blob))[1]
+for name, _mode, offset, size in vr.cpio_entries(payload):
+    if name.removeprefix("./") == "first_stage_ramdisk/fstab.mt6899":
+        out.write_bytes(payload[offset:offset + size])
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+       then
+        if grep -q 'mi_ext' "${HARNESS}/platform-fstab" &&
+           grep -q "lowerdir=/mnt/vendor/mi_ext" "${HARNESS}/platform-fstab"; then
+            pass "prebuilt/vendor_ramdisk00 carries the HyperOS first-stage table (mi_ext + overlays)"
+        else
+            fail "prebuilt/vendor_ramdisk00 does not carry the HyperOS first-stage table"
+        fi
     else
         fail "prebuilt/vendor_ramdisk00 does not carry the HyperOS first-stage table"
     fi
 else
-    echo "  skip  lz4/cpio or prebuilt/vendor_ramdisk00 missing, cannot inspect the platform fstab"
+    echo "  skip  python3 or prebuilt/vendor_ramdisk00 missing, cannot inspect the platform fstab"
 fi
 
 note "branding and separate release assets"

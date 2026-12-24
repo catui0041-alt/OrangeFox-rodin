@@ -51,15 +51,16 @@ rodin ليس جهاز recovery تقليدي:
 الهاتف. لا توقّع الصورة بمفتاح: الصورة الأصلية `algorithm NONE` والعيب الحقيقي
 في التوقيع بمفتاح اختبار أن شكله مختلف (2112 بايت بدل 704).
 
-### إصدارات OrangeFox (4 ملفات تعريف = 8 صور مع AVB)
+### إصدارات OrangeFox (5 ملفات تعريف = 10 صور مع AVB)
 
-يدعم OrangeFox الآن 4 ملفات تعريف مثبّتة بالبصمات:
+يدعم OrangeFox الآن 5 ملفات تعريف مثبّتة بالبصمات:
 - `universal`: نسخة شاملة تجمع وحدات HyperOS 3/4 (`6.6.118`) وrexprjkt OSS 16.2 (`6.6.89`) وAOSP 17/OSS 17.0 (`6.6.143`) وLineageOS 24 (`6.6.143-android15-8-ge73c6b29af13-4k`) في منصة واحدة (946 وحدة)، مع وحدتي `panel-o10` المصححتين من AOSP 16 لمجلد `6.6.118`، ودعم صريح لـrexprjkt OSS وLineageOS 24 عبر مصادر وحدات مثبّتة (`oss16` و`oss17` و`lineage24`) وقوائم تحميل خاصة بها؛ التغطية ثابتة/محلية فقط ولم تُختبر على العتاد.
 - `hos`: نسخة HyperOS موحدة تغطي HyperOS 3/4 Global وChina على أنوية Android 15 GKI 6.6 (مبنية على خط الأساس ذي 247 وحدة).
 - `aosp16`: نسخة منفصلة لـ AOSP 16 (Lunaris AOSP 3.14).
 - `aosp17`: نسخة منفصلة لـ AOSP 17 (PixelOS 17.0).
+- `halcyon`: نسخة منفصلة مبنية على زوج الصور المزوّد `boot (1).img` و`vendor_boot (1).img` لروم `POCO/halcyon_rodin` أندرويد 17 (`CP2A.260605.016`) ونواة `6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c`؛ تحتفظ بمنصة الـvendor_boot الأصلية (225 وحدة بترتيب `/lib/modules/*.ko` مسطح) وbootconfig (28 بايت) والـFDT الخام (447,811 بايت) وبصمة AVB الخاصة بها، مع تثبيت بصمة `boot (1).img` في البيان. فحوص ثابتة/محلية فقط ولم تُختبر على العتاد.
 
-لكل ملف تعريف نسختا AVB (مفعّلة/معطّلة)، أي **8 صور إجمالًا** تصدر كملفات منفصلة في GitHub Release بلا أي ZIP جامع:
+لكل ملف تعريف نسختا AVB (مفعّلة/معطّلة)، أي **10 صور إجمالًا** تصدر كملفات منفصلة في GitHub Release بلا أي ZIP جامع:
 `OrangeFox-rodin-Universal-AVB-ENABLED.img`،
 `OrangeFox-rodin-Universal-AVB-DISABLED.img`،
 `OrangeFox-rodin-HyperOS-AVB-ENABLED.img`،
@@ -67,10 +68,12 @@ rodin ليس جهاز recovery تقليدي:
 `OrangeFox-rodin-AOSP16-AVB-ENABLED.img`،
 `OrangeFox-rodin-AOSP16-AVB-DISABLED.img`،
 `OrangeFox-rodin-AOSP17-AVB-ENABLED.img`،
-`OrangeFox-rodin-AOSP17-AVB-DISABLED.img`.
-لا تُخلط أبدًا منصات HyperOS مع AOSP. طريقة
+`OrangeFox-rodin-AOSP17-AVB-DISABLED.img`،
+`OrangeFox-rodin-Halcyon-AVB-ENABLED.img`،
+`OrangeFox-rodin-Halcyon-AVB-DISABLED.img`.
+لا تُخلط أبدًا منصات HyperOS مع AOSP/Halcyon أو خطوط أساس الأنوية المختلفة. طريقة
 `import-aosp-vendor-boot.sh` القديمة تبقى لاستيراد روم AOSP جديد فقط، ومدخلات
-`aosp16`/`aosp17` مثبّتة في `prebuilt/profiles/`.
+`aosp16`/`aosp17`/`halcyon` مثبّتة في `prebuilt/profiles/`.
 
 ## المحتويات
 
@@ -90,7 +93,7 @@ device/xiaomi/rodin/
     ├── vendor_ramdisk.py       فكّ lz4 + قراءة cpio ببايثون خالص (بدون tools)
     ├── collect-blobs.sh        جمع الـ blobs + الوحدات (+ --check)
     ├── import-aosp-vendor-boot.sh  استيراد platform الـ AOSP + bootconfig من روم
-    ├── vendor_boot_profiles.py التحقق من ملفات التعريف (universal وhos وaosp16 وaosp17) ومصادر OSS وLineageOS 24 المثبّتة
+    ├── vendor_boot_profiles.py التحقق من ملفات التعريف (universal وhos وaosp16 وaosp17 وhalcyon) ومصادر OSS وLineageOS 24 المثبّتة
     ├── make-vendor-boot.sh     المسار القديم (HOS/AOSP × AVB) + حماية الحجم
     └── make-orangefox-vendor-boot.sh  تجميع vendor_boot لـ OrangeFox
 .github/workflows/pbrp-build.yml      البناء السحابي لـ PBRP

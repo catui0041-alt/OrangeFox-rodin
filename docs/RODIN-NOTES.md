@@ -717,7 +717,8 @@ PBRP الخاصة API 34. لا مانع ثابتًا ظاهرًا، لكن هذ�
 * **بروفايل `universal` الشامل**: يجمع منصة HyperOS 3/4 (`hos`) ووحدات
   AOSP 17 (`aosp17`) في `/lib/modules/<uname -r>/` مع fstab مزدوج المسار،
   فيصدر `OrangeFox-rodin-Universal-AVB-{ENABLED,DISABLED}.img` إضافة إلى
-  بروفايلات `hos` و`aosp16` و`aosp17` (4 ملفات تعريف = 8 صور).
+  بروفايلات `hos` و`aosp16` و`aosp17` (كانت حينها 4 ملفات تعريف = 8 صور،
+  وأُضيف لاحقًا بروفايل `halcyon` فأصبحت 5 ملفات تعريف = 10 صور).
 * **إصلاح وميض الشاشة على الأنوية المخصصة**: عند تمرير منصة `aosp16`
   كمصدر ثالث لـ`universal` تُستبدل وحدتا `panel-o10-36-02-0b-dsc-vdo.ko`
   و`panel-o10-42-02-0a-dsc-vdo.ko` في مجلد `6.6.118` بنسختي AOSP 16
@@ -853,3 +854,41 @@ PBRP الخاصة API 34. لا مانع ثابتًا ظاهرًا، لكن هذ�
   `6.6.165-Quantum-g7896c29bfea4-4k` لإضافة مجلد إطلاق دقيق.
 * **الحالة**: التعديل والاختبارات ثابتة/محلية فقط؛ لم يُختبر الإقلاع على
   العتاد بعد، ولم يُنفَّذ بناء سحابي جديد بعد هذا التعديل.
+
+
+## متابعة 2026-12-24: دعم زوج Halcyon kana-vane-hota (ثابت فقط)
+
+* **الطلب والنطاق**: دعم الصورتين المزوّدتين فقط:
+  `/storage/emulated/0/Download/Nekogram/boot (1).img` وبصمته
+  `31b138ee67b35991d7f28564d09f8d05c6211cb104255de7f42a0833fd897221`
+  (نواة 6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c، ramdisk صفري)، و
+  `/storage/emulated/0/Download/Nekogram/vendor_boot (1).img` وبصمته
+  `2474dd13d56cfa5c2803852108a130fae999d4f9990ce7253eb31b226bc37c83`
+  (روم `POCO/halcyon_rodin/rodin:17/CP2A.260605.016/eng.buxx:userdebug`).
+  أُضيف بروفايل `halcyon` منفصل ولم يُوسَّع `universal` لأن إضافة 225 وحدة
+  إضافية كانت ستتجاوز حد 62,000,000 بايت للـramdisk المشترك.
+* **البيانات المثبّتة**: platform CPIO الخام بحجم 46,579,712 بايت وبصمة
+  `d3a7641a2ec517018b4e2daf4cdc629009e989a861b474dc219c02cf28d959fc`
+  (225 وحدة مسطحة `/lib/modules/*.ko` كلها بvermagic
+  `6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c`، وبصمة `modules.load` 206 أسطر
+  و`modules.load.recovery` 220 سطرًا)، bootconfig بحجم 28 بايت
+  (`androidboot.serialconsole=0\n`، SHA-256 `7416311d…`)، وFDT خام بحجم
+  447,811 بايت. حُفظت في
+  `prebuilt/profiles/halcyon/{platform.cpio.zst,vendor_boot_stock.img.zst,bootconfig}`
+  (9,474,027 + 30,156,703 + 28 بايت).
+* **السلوك**: الـplatform يُحفظ كما هو (لا يُطبَّق مُعقّم HyperOS) ويُعاد
+  ضغطه LZ4 legacy؛ الـFDT الخام والـbootconfig وبصمة AVB تُحفظ بايتًا ببايت
+  (مع نزع أعلام `avb` من fstab في نسخة `AVB-DISABLED` فقط). لا يوجد
+  `scp.ko` في منصة Halcyon ووحدتا اللمس لا تحويان رموز SCP المحروسة، لذا
+  تُحفظ بايتات الوحدات دون حارس رمزي. أُضيف `boot_image_sha256`/الحجم/vermagic
+  إلى البيان للتحقق من provenance، وحُدّثت سكربتات التحقق والبناء وCI
+  (`--profile halcyon`) وفحوص السلامة (tag `Halcyon`) والتوثيق والاختبارات
+  إلى 5 ملفات تعريف = 10 صور.
+* **التحقق المحلي**: `check-manifest` نجح للبروفايلات الخمسة، واختبار تجميع
+  halcyon نجح وأنتج `OrangeFox-rodin-Halcyon-AVB-DISABLED.img` بحجم
+  67,108,864 بايت مع platform LZ4 وFDT خام وbootconfig 28 بايت؛ اختبار
+  `rodin-safety-check` تعرّف على وسم `Halcyon` بنجاح.
+* **الحالة**: ثابت/محلي فقط؛ لم يُنفَّذ بناء سحابي جديد للبروفايل ولم يُختبر
+  الإقلاع أو اللمس/الشاشة/التخزين على العتاد. لا تُقدَّم أي نتيجة عتاد مؤكدة
+  لهذا البروفايل قبل تجربة فعلية. ما زال Quantum 6.6.165 يحتاج صوره/وحداته
+  المطابقة.

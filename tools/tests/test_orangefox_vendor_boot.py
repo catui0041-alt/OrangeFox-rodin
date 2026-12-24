@@ -7,6 +7,7 @@ build tree or a device.
 """
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -312,6 +313,140 @@ class OrangeFoxPackerTests(unittest.TestCase):
             patched17_dtb = Path(prepared17["dtb_patched_path"]).read_bytes()
             self.assertEqual(patched17_dtb, stock17.dtb_blob)
             self.assertEqual(len(patched17_dtb), 447811)
+
+    def test_halcyon_profile_uses_exact_kana_release_and_raw_fdt(self) -> None:
+        result = self.run_script(
+            "--profile", "halcyon", "--no-avb", "--strip-avb-fstab"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        image = self.images / "OrangeFox-rodin-Halcyon-AVB-DISABLED.img"
+        self.assertTrue(image.is_file())
+        self.assertFalse((self.images / "OrangeFox-rodin-AOSP17-AVB-DISABLED.img").exists())
+        verified = vbp.verify_image("halcyon", str(image), "DISABLED", strip_avb=True)
+        self.assertEqual(verified["module_count"], 225)
+        self.assertEqual(
+            verified["stock_sha256"],
+            "2474dd13d56cfa5c2803852108a130fae999d4f9990ce7253eb31b226bc37c83",
+        )
+        self.assertEqual(
+            verified["platform_cpio_sha256"],
+            "d3a7641a2ec517018b4e2daf4cdc629009e989a861b474dc219c02cf28d959fc",
+        )
+        self.assertIn("halcyon_rodin", verified["avb_fingerprint"])
+
+        out = vbt.VendorBoot(str(image))
+        self.assertEqual(out.size, 67108864)
+        self.assertEqual([e["type"] for e in out.ramdisks], [1, 2])
+        self.assertEqual(out.ramdisks[0]["data"][:4], b"\x02\x21\x4c\x18")
+        self.assertEqual(out.dtb_blob[:4], b"\xd0\x0d\xfe\xed")
+        self.assertEqual(len(out.dtb_blob), 447811)
+        self.assertEqual(out.bootconfig_size, 28)
+        self.assertEqual(
+            out.raw[out.bootconfig_start:out.bootconfig_start + out.bootconfig_size],
+            b"androidboot.serialconsole=0\n",
+        )
+        with tempfile.TemporaryDirectory(prefix="rodin-halcyon-") as tmp:
+            prepared = vbp.prepare_profile("halcyon", tmp)
+            self.assertEqual(prepared["module_count"], 225)
+            self.assertEqual(
+                prepared["module_vermagic"],
+                "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c",
+            )
+            self.assertEqual(
+                prepared["observed_vermagics"],
+                {"6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c": 225},
+            )
+            self.assertEqual(prepared["bootconfig_bytes"], 28)
+            stock = vbt.VendorBoot(prepared["stock_path"])
+            self.assertEqual(out.dtb_blob, stock.dtb_blob)
+
+        plat_cpio = subprocess.check_output(
+            ["lz4", "-d", "-c", "-"], input=out.ramdisks[0]["data"]
+        )
+        import vendor_ramdisk as vr
+        files = {
+            n.removeprefix("./"): plat_cpio[o:o + s]
+            for n, m, o, s in vr.cpio_entries(plat_cpio)
+            if (m & 0o170000) == 0o100000
+        }
+        kos = [
+            k for k in files
+            if k.startswith("lib/modules/") and k.endswith(".ko")
+        ]
+        self.assertEqual(len(kos), 225)
+        # Halcyon's stock platform keeps its flat /lib/modules/*.ko layout.
+        self.assertTrue(all("/" not in k[len("lib/modules/"):] for k in kos))
+        self.assertNotIn("lib/modules/scp.ko", files)
+        self.assertIn("first_stage_ramdisk/system/etc/fstab.mt6899", files)
+        self.assertNotIn(
+            b"avb", files["first_stage_ramdisk/system/etc/fstab.mt6899"]
+        )
+
+        tsv = (self.images / "RODIN-ORANGEFOX-OUTPUTS.tsv").read_text()
+        lines = tsv.strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        row = dict(zip(lines[0].split("\t"), lines[1].split("\t")))
+        self.assertEqual(row["profile"], "halcyon")
+        self.assertEqual(
+            row["stock_image_sha256"],
+            "2474dd13d56cfa5c2803852108a130fae999d4f9990ce7253eb31b226bc37c83",
+        )
+        self.assertEqual(
+            row["platform_cpio_sha256"],
+            "d3a7641a2ec517018b4e2daf4cdc629009e989a861b474dc219c02cf28d959fc",
+        )
+        self.assertEqual(row["module_count"], "225")
+        self.assertEqual(
+            row["module_vermagic"],
+            "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c",
+        )
+        self.assertEqual(row["bootconfig_bytes"], "28")
+        self.assertEqual(row["stripped_avb_fstab"], "1")
+        self.assertIn("halcyon_rodin", row["stock_avb_fingerprint"])
+
+    def test_halcyon_profile_pins_and_kernel_provenance_are_enforced(self) -> None:
+        raw_manifest = json.loads(
+            (DEVICE / "prebuilt/vendor_boot_profiles.json").read_text()
+        )
+        halcyon = raw_manifest["profiles"]["halcyon"]
+        self.assertEqual(
+            halcyon["boot_image_sha256"],
+            "31b138ee67b35991d7f28564d09f8d05c6211cb104255de7f42a0833fd897221",
+        )
+        self.assertEqual(halcyon["boot_image_size"], 67108864)
+        self.assertEqual(
+            halcyon["boot_kernel_vermagic"],
+            "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c",
+        )
+        with tempfile.TemporaryDirectory(prefix="rodin-halcyon-pins-") as tmp:
+            tmp_path = Path(tmp)
+            for label, field, value, message in (
+                ("bad-boot-sha", "boot_image_sha256", "not-a-sha",
+                 "invalid boot_image_sha256"),
+                ("bad-boot-size", "boot_image_size", 0,
+                 "invalid boot_image_size"),
+                ("bad-boot-vermagic", "boot_kernel_vermagic",
+                 "6.6.143-android15-8-test", "must match module_vermagic"),
+            ):
+                bad = json.loads(json.dumps(raw_manifest))
+                bad["profiles"]["halcyon"][field] = value
+                manifest_path = tmp_path / f"{label}.json"
+                manifest_path.write_text(json.dumps(bad))
+                with self.assertRaisesRegex(vbp.ProfileError, message):
+                    vbp.load_manifest(manifest_path)
+
+            bad = json.loads(json.dumps(raw_manifest))
+            bad["profiles"]["halcyon"]["stock_image_sha256"] = "0" * 64
+            with self.assertRaisesRegex(vbp.ProfileError, "stock image SHA-256"):
+                vbp.prepare_profile(
+                    "halcyon", tmp_path / "stock", DEVICE, bad
+                )
+            bad = json.loads(json.dumps(raw_manifest))
+            bad["profiles"]["halcyon"]["platform_cpio_sha256"] = "0" * 64
+            with self.assertRaisesRegex(vbp.ProfileError, "platform CPIO SHA-256"):
+                vbp.prepare_profile(
+                    "halcyon", tmp_path / "platform", DEVICE, bad
+                )
 
     def test_universal_profile_combines_all_sources_and_dual_fstabs(self) -> None:
         result = self.run_script("--profile", "universal", "--no-avb", "--strip-avb-fstab")

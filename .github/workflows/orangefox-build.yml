@@ -55,7 +55,7 @@ on:
           - none
           - avrea-disk-ofox-200gb
       profiles:
-        description: Firmware profile(s) to build (Universal + HyperOS + AOSP 16 + AOSP 17 = 8 images with AVB)
+        description: Firmware profile(s) to build (Universal + HyperOS + AOSP 16 + AOSP 17 + Halcyon = 10 images with AVB)
         required: true
         default: all
         type: choice
@@ -65,6 +65,7 @@ on:
           - hos
           - aosp16
           - aosp17
+          - halcyon
       sign_image:
         description: Add the unsigned AVB hash footer (stock NONE shape, no test key)
         required: true
@@ -209,7 +210,10 @@ jobs:
             device/xiaomi/rodin/prebuilt/profiles/aosp17/bootconfig \
             device/xiaomi/rodin/prebuilt/profiles/oss16/platform.cpio.zst \
             device/xiaomi/rodin/prebuilt/profiles/oss17/platform.cpio.zst \
-            device/xiaomi/rodin/prebuilt/profiles/lineage24/platform.cpio.zst
+            device/xiaomi/rodin/prebuilt/profiles/lineage24/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/halcyon/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/halcyon/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/halcyon/bootconfig
           do
             if [ ! -s "${tree}/${f}" ]; then
               echo "::error::missing ${f}. Run device/xiaomi/rodin/tools/extract-prebuilts.sh against a firmware dump and commit the result."
@@ -646,6 +650,7 @@ jobs:
             echo "- persistent disk: ${DISK_LABEL}"
             echo "- build jobs: ${BUILD_JOBS} (0 = auto)"
             echo "- requested profiles: ${PROFILES_SELECTION}"
+            echo "- Halcyon baseline: 6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c"
             echo "- run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo ""
             echo "NOT APPROVED FOR FLASHING: CI success does not prove hardware boot,"
@@ -659,8 +664,10 @@ jobs:
             cat "$FOX_TOP/out/target/product/rodin/RODIN-ORANGEFOX-OUTPUTS.tsv"
             echo ""
             echo "The unified HyperOS profile (hos) covers HyperOS 3/4 Global and China"
-            echo "on Android 15 GKI 6.6 kernels using the 247-module OS4 baseline; AOSP16"
-            echo "and AOSP17 stay separate because their FDT, bootconfig and fstab differ."
+            echo "on Android 15 GKI 6.6 kernels using the 247-module OS4 baseline; AOSP16,"
+            echo "AOSP17 and Halcyon stay separate because their stock baselines and exact"
+            echo "kernel module releases differ. Halcyon matches the POCO/halcyon_rodin"
+            echo "Android 17 build and its 6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c modules."
             echo "Every image keeps its own selected stock platform fragment, DTB/wrapper,"
             echo "bootconfig and unsigned AVB hash footer copied from that profile's stock"
             echo "baseline; only the recovery fragment is new. Keep a matching stock"

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Profile manifest and validation for rodin vendor_boot packing.
 
-Each firmware profile (HyperOS 3/4 Global/CN, AOSP 16/17 and the universal
-all-in-one with rexprjkt OSS + LineageOS 24 module sources) pins the exact
-stock vendor_boot image, platform ramdisk CPIO, kernel module count/vermagic and
-stock AVB footer fingerprint it came from.  The packer must never substitute
-another profile's baseline.
+Each firmware profile (HyperOS 3/4 Global/CN, AOSP 16/17, the Halcyon
+kana-vane-hota 6.6.143 baseline and the universal all-in-one with rexprjkt OSS
++ LineageOS 24 module sources) pins the exact stock vendor_boot image, platform
+ramdisk CPIO, kernel module count/vermagic and stock AVB footer fingerprint it
+came from.  The packer must never substitute another profile's baseline.
 """
 
 from __future__ import annotations
@@ -160,6 +160,16 @@ def load_manifest(path: Path | str = MANIFEST_PATH) -> dict:
                 continue
             if not profile.get(field):
                 raise ProfileError(f"{path}: profile {pid} missing {field}")
+        if profile.get("boot_image_sha256") is not None:
+            boot_sha = profile["boot_image_sha256"]
+            if not isinstance(boot_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", boot_sha):
+                raise ProfileError(f"{path}: profile {pid} has invalid boot_image_sha256")
+            if not isinstance(profile.get("boot_image_size"), int) or profile["boot_image_size"] <= 0:
+                raise ProfileError(f"{path}: profile {pid} has invalid boot_image_size")
+            if profile.get("boot_kernel_vermagic") != profile.get("module_vermagic"):
+                raise ProfileError(
+                    f"{path}: profile {pid} boot_kernel_vermagic must match module_vermagic"
+                )
         if not is_universal:
             for field, seen_field in seen.items():
                 value = profile.get(field)

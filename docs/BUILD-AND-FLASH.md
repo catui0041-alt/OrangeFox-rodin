@@ -73,13 +73,14 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 > بعد نجاح البناء كاملاً. السكربتات التنفيذية محفوظة بـ mode 100755 في
 > الفهرسه (`bash tools/verify-tree.sh` يفحص ذلك).
 
-## 3.5) صور OrangeFox الحالية (4 ملفات تعريف = 8 صور)
+## 3.5) صور OrangeFox الحالية (5 ملفات تعريف = 10 صور)
 
-يعتمد OrangeFox على `prebuilt/vendor_boot_profiles.json` ويبني أربعة ملفات تعريف:
+يعتمد OrangeFox على `prebuilt/vendor_boot_profiles.json` ويبني خمسة ملفات تعريف:
 - `universal`: نسخة شاملة (HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS 16.2/17.0 + LineageOS 24، GKI 6.6) تجمع وحدات `6.6.118` (247) و`6.6.89` (248) و`6.6.143` لـAOSP/OSS (226) و`6.6.143-android15-8-ge73c6b29af13-4k` لـLineageOS 24 (225) — 946 وحدة — مع وحدتي `panel-o10` المصححتين من AOSP 16. تدعم OSS 16.2/17.0 وLineageOS 24 صراحةً عبر مصادر `oss16`/`oss17`/`lineage24` المثبّتة في البيان؛ تُحفظ بيانات LineageOS الأصلية وتُعاد كتابة بادئات `modules.dep` فقط إلى مسارات نسبية، مع حماية رمزية لوحدات SCP/اللمس في مجلد OSS 16.2. التوافق مع أنوية OSS وLineageOS 24 ثابت/محلي فقط ولم يُختبر على العتاد.
 - `hos`: نسخة HyperOS موحدة (Global وChina، HyperOS 3/4، أنوية Android 15 GKI 6.6، مبنية على خط الأساس ذي 247 وحدة).
 - `aosp16`: AOSP 16 (Lunaris AOSP 3.14).
 - `aosp17`: AOSP 17 (PixelOS 17.0).
+- `halcyon`: بروفايل منفصل لروم `POCO/halcyon_rodin` أندرويد 17 (`CP2A.260605.016`) ونواة `6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c`، مبني على `boot (1).img` (SHA-256 `31b138ee…`) و`vendor_boot (1).img` (SHA-256 `2474dd13…`) المزوّدين؛ يحتفظ بـ225 وحدة مسطحة في `/lib/modules/*.ko` كلها بنفس vermagic، وبـbootconfig بحجم 28 بايت (`androidboot.serialconsole=0\n`)، وFDT خام بحجم 447,811 بايت، وبصمة AVB `POCO/halcyon_rodin`. يُحفظ كملف تعريف مستقل لئلا يتجاوز حجم الـramdisk المشترك حد 62,000,000 بايت (المجموع المتوقع نحو 60,366,000 بايت مع قطعة الاسترجاع المرجعية). فحوص ثابتة/محلية فقط ولم يُختبر على العتاد.
 
 أسماء الصور المنشورة في GitHub Release كملفات مستقلة (بلا أي ZIP) تكون:
 
@@ -93,13 +94,15 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 | `OrangeFox-rodin-AOSP16-AVB-DISABLED.img` | AOSP 16 (Lunaris AOSP 3.14) (AVB معطّل) |
 | `OrangeFox-rodin-AOSP17-AVB-ENABLED.img` | AOSP 17 (PixelOS 17.0) (AVB مفعّل) |
 | `OrangeFox-rodin-AOSP17-AVB-DISABLED.img` | AOSP 17 (PixelOS 17.0) (AVB معطّل) |
+| `OrangeFox-rodin-Halcyon-AVB-ENABLED.img` | Halcyon (POCO/halcyon_rodin، نواة kana-vane-hota 6.6.143) (AVB مفعّل) |
+| `OrangeFox-rodin-Halcyon-AVB-DISABLED.img` | Halcyon (POCO/halcyon_rodin، نواة kana-vane-hota 6.6.143) (AVB معطّل) |
 
 نسخ `AVB-DISABLED` تزيل `avb`/`avb_keys` من first-stage fstab فقط دون كتابة أي
 تجاوز في bootconfig. تنشر CI كل `.img` مع `.sha256` الخاص به وملفات
 `RODIN-ORANGEFOX-SHA256SUMS.txt` و`RODIN-ORANGEFOX-OUTPUTS.tsv`
 و`RODIN-ORANGEFOX-BUILD.md` و`build-info.md` كأصول Release منفصلة، كي ينزّل
-المستخدم صورته فقط. صور AOSP تحتفظ بمنصتها وbootconfig وDTB الخام (FDT غير
-ملفوف) وبصمة AVB الخاصة بكل روم، ولا تستخدم أي جزء من HyperOS.
+المستخدم صورته فقط. صور AOSP/Halcyon تحتفظ بمنصتها وbootconfig وDTB الخام (FDT
+غير ملفوف) وبصمة AVB الخاصة بكل روم، ولا تستخدم أي جزء من HyperOS.
 
 > **تحذير الجدول الأول**: لا تجعل أي ملف داخل قطعة الاسترجاع يحمل نفس مسار ملف
 > في قطعة الـplatform (خصوصاً `first_stage_ramdisk/fstab.mt6899`)؛ فالأجزاء تُفكّ

@@ -33,6 +33,21 @@ identity** and must never be used to guess a profile's footer.
 | `hos` | HyperOS Unified (OS3/OS4 Global & CN, backed by `OS4.0.2.0.XOJMIXM`) | `f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd` | `4d4269ce018c1da12d082453c0fe52391d70ccb05326ad88cddf5eda9baf3a69` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
 | `aosp16` | AOSP 16 Lunaris 3.14 (`Lunaris-AOSP-3.14-20261209`) | `034e82bac386d20236956d31f3bbde13dc119590b0f75bf1f42a7d5395c8bb0f` | `e059d749c2aa71b42c1ce3ea852ee80ef521859f572fdf53c7cec6ffd15c8240` | 247 / `6.6.118-android15-8-gb0395fa07b32-4k` |
 | `aosp17` | AOSP 17 PixelOS 17.0 (`PixelOS_rodin-17.0-20261123`) | `157ff359628faaa85b40bbea7d3a636bcb6464fe503d275c4d526e42ec48dd65` | `85edbb110949851d1c8127dc88657ca65c948a3cf7325ba14098c99c9aec8670` | 226 / mixed (`6.6.143-android15-8-ge6c23f621ca6-4k`: 225, `6.6.162-android15-8-g824580839cbc-dirty-4k`: 1) |
+| `halcyon` | Halcyon Android 17 (`CP2A.260605.016`, POCO/halcyon_rodin, kana-vane-hota 6.6.143) | `2474dd13d56cfa5c2803852108a130fae999d4f9990ce7253eb31b226bc37c83` | `d3a7641a2ec517018b4e2daf4cdc629009e989a861b474dc219c02cf28d959fc` | 225 / `6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c` |
+
+The `halcyon` profile is built from the supplied `boot (1).img` (SHA-256
+`31b138ee67b35991d7f28564d09f8d05c6211cb104255de7f42a0833fd897221`, 64 MiB,
+kernel `6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c`, zero ramdisk size) and
+`vendor_boot (1).img` pair (`vendor_boot` SHA-256 `2474dd13…` above). The
+vendor_boot platform CPIO has 225 flat `/lib/modules/*.ko` modules, all with
+vermagic `6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c`; its first-stage
+`first_stage_ramdisk/system/etc/fstab.mt6899`, bootconfig
+(`androidboot.serialconsole=0\n`, 28 bytes) and raw FDT (`d00dfeed`, 447,811
+bytes) are kept from that exact stock image. It is a dedicated profile rather
+than part of `universal`: the universal image already carries 946 modules and
+adding this separate 225-module release would exceed the 62 MB combined
+ramdisk guard. The `boot` image is recorded as kernel provenance in the
+manifest; only the `vendor_boot` baseline is repacked into the OrangeFox image.
 
 The `module_sources` object in the manifest pins the two rexprjkt OSS inputs
 and the LineageOS 24 input:
@@ -77,8 +92,9 @@ profile's baseline image):
 * `hos` — `alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys` (the stock footer literally says `XOJMI`, not `XOJMIXM`)
 * `aosp16` — `Xiaomi/lineage_rodin/rodin:16/BP4A.251205.006/eng.androi:user/release-keys`
 * `aosp17` — `POCO/custom_rodin/rodin:17/CP2A.260605.016/eng.naokos:userdebug/release-keys`
+* `halcyon` — `POCO/halcyon_rodin/rodin:17/CP2A.260605.016/eng.buxx:userdebug/release-keys`
 
-All six stock images have header v4, a 64 MiB (67,108,864 bytes) partition
+All seven stock images have header v4, a 64 MiB (67,108,864 bytes) partition
 size and page size 4096. The four HyperOS stock images also share header size
 2128, zero-length stock bootconfig, cmdline
 `bootopt=64S3,32N2,64N2 erofs.reserved_pages=64`, and the identical 444,905-byte
@@ -88,11 +104,11 @@ MediaTek-wrapped DTB
 platform ramdisks, recovery fragments, AVB footers and fingerprints differ:
 OS4 platforms carry 247 modules, adding `dynamic_readahead.ko`,
 `mi_wq_dynamic_priority.ko` and `node_cache.ko`; OS4 `prop.default`, sepolicy,
-contexts and e2fs/erofs tools are not OS3 bytes. The two AOSP baselines carry
-their own platform ramdisks, bootconfigs and unwrapped FDTs (documents carry
-`d00dfeed`); the packer leaves an AOSP raw FDT byte-for-byte unchanged instead
-of applying the HyperOS wrapped-DTB patch. **No merged firmware image is built
-or claimed.**
+contexts and e2fs/erofs tools are not OS3 bytes. The three AOSP-style baselines
+(`aosp16`, `aosp17` and `halcyon`) carry their own platform ramdisks,
+bootconfigs and unwrapped FDTs (documents carry `d00dfeed`); the packer leaves
+an AOSP raw FDT byte-for-byte unchanged instead of applying the HyperOS
+wrapped-DTB patch. **No merged firmware image is built or claimed.**
 
 ### Storage layout
 
@@ -101,7 +117,7 @@ or claimed.**
 * `vendor_boot_stock.img` — untouched 64 MiB Global OS3 baseline (rollback image).
 * `vendor_ramdisk00` — LZ4 stock platform, 29,241,054 bytes (244 modules).
 
-The other profiles are stored compressed to avoid committing five more 64 MiB
+The other profiles are stored compressed to avoid committing six more 64 MiB
 images and are decompressed to disposable work directories during checks:
 
 | Profile directory | Files | Uncompressed | Compressed size |
@@ -111,6 +127,7 @@ images and are decompressed to disposable work directories during checks:
 | `profiles/os4_cn/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst` | 64 MiB + 72,265,472 B | 33,715,860 B + 17,410,541 B |
 | `profiles/aosp16/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst`, `bootconfig` | 64 MiB + 35,011,328 B + 149 B | 23,354,029 B + 7,726,670 B + 149 B |
 | `profiles/aosp17/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst`, `bootconfig` | 64 MiB + 43,010,048 B + 28 B | 29,307,301 B + 8,887,684 B + 28 B |
+| `profiles/halcyon/` | `vendor_boot_stock.img.zst`, `platform.cpio.zst`, `bootconfig` | 64 MiB + 46,579,712 B + 28 B | 30,156,703 B + 9,474,027 B + 28 B |
 | `profiles/oss16/` | `platform.cpio.zst` | 36,615,168 B | 8,055,546 B |
 | `profiles/oss17/` | `platform.cpio.zst` | 35,621,376 B | 6,747,227 B |
 | `profiles/lineage24/` | `platform.cpio.zst` | 42,985,728 B | 8,880,549 B |
@@ -134,7 +151,7 @@ python3 device/xiaomi/rodin/tools/vendor_boot_profiles.py check-manifest
 
 `tools/make-orangefox-vendor-boot.sh` defaults to `--profile hos` and accepts
 `--profile <name>` or `--profile all`. With AVB enabled and disabled variants,
-`--profile all` publishes **8 images**:
+`--profile all` publishes **10 images**:
 
 ```
 OrangeFox-rodin-Universal-AVB-ENABLED.img
@@ -145,7 +162,17 @@ OrangeFox-rodin-AOSP16-AVB-ENABLED.img
 OrangeFox-rodin-AOSP16-AVB-DISABLED.img
 OrangeFox-rodin-AOSP17-AVB-ENABLED.img
 OrangeFox-rodin-AOSP17-AVB-DISABLED.img
+OrangeFox-rodin-Halcyon-AVB-ENABLED.img
+OrangeFox-rodin-Halcyon-AVB-DISABLED.img
 ```
+
+The `halcyon` profile keeps the supplied 225-module stock platform CPIO
+verbatim (except the optional first-stage AVB fstab strip), recompresses it
+with LZ4 legacy, preserves the raw FDT and 28-byte bootconfig, and carries the
+stock `POCO/halcyon_rodin` AVB fingerprint. With the ~43.7 MB recovery fragment
+from the reference build, the platform + recovery ramdisks total about
+60,366,000 bytes, leaving roughly 1.63 MB under the 62 MB protective guard;
+static/local checks only, no hardware boot validation is claimed.
 
 The `universal` profile synthesizes one platform CPIO from `hos` + `aosp16` +
 `aosp17` + `oss16` + `oss17` + `lineage24` and emits four exact-vermagic
@@ -216,13 +243,20 @@ hardware-tested.
 
 ### AOSP profiles
 
-The two AOSP profiles (`aosp16` from Lunaris AOSP 3.14 and `aosp17` from
-PixelOS 17.0) are separate from HyperOS and from each other. An AOSP ROM ships
-its own platform ramdisk, bootconfig, unwrapped FDT and AVB fingerprint; it must
-never reuse a HyperOS platform, stock image, AVB fingerprint or bootconfig. Both
+The three AOSP-style profiles (`aosp16` from Lunaris AOSP 3.14, `aosp17` from
+PixelOS 17.0 and `halcyon` from the supplied POCO/halcyon_rodin Android 17
+pair) are separate from HyperOS and from each other. An AOSP ROM ships its own
+platform ramdisk, bootconfig, unwrapped FDT and AVB fingerprint; it must never
+reuse a HyperOS platform, stock image, AVB fingerprint or bootconfig. All three
 are committed and included in `--profile all`. Their platform CPIOs are kept
 verbatim (the HyperOS sanitizer is not applied), their raw FDTs are preserved
 byte-for-byte, and each keeps its own bootconfig and stock AVB fingerprint.
+`halcyon` additionally pins the matching `boot (1).img` SHA-256 and the exact
+`6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c` kernel/module vermagic; its stock
+platform modules are flat under `/lib/modules/*.ko`, so no release-directory
+rewrite is needed, and its module bytes are kept unchanged without recovery
+symbol guards because it ships no `scp.ko` and its touch modules lack the
+guarded SCP entry points.
 
 To add a future AOSP ROM, the importer rejects any source matching a pinned
 HyperOS stock image, platform CPIO or AVB fingerprint; its legacy output path
@@ -326,15 +360,16 @@ python3 device/xiaomi/rodin/tools/vendor_ramdisk.py info prebuilt/vendor_ramdisk
 
 ## Recovery-only modules and Git size
 
-Matching stock platforms contain 244 (OS3) or 247 (OS4) modules; some
-recovery-relevant names can also exist in platform or extracted `vendor_dlkm`.
-`device.mk` packages `prebuilt/modules/*.ko` plus a **disabled** diagnostic init
-service; the packer permits at most seven recovery modules and never enables the
-loader. Compressed size guards are protective, not measured hardware limits.
+Matching stock platforms contain 244 (OS3), 247 (OS4) or 225 (Halcyon)
+modules; some recovery-relevant names can also exist in platform or extracted
+`vendor_dlkm`. `device.mk` packages `prebuilt/modules/*.ko` plus a **disabled**
+diagnostic init service; the packer permits at most seven recovery modules and
+never enables the loader. Compressed size guards are protective, not measured
+hardware limits.
 
 The baseline raw binaries are about 95 MiB (`vendor_boot_stock.img` 64 MiB plus
-`vendor_ramdisk00` ~28 MiB); the five compressed profile directories add about
-207 MiB. All individual files are below GitHub's 100 MiB hard limit. The
+`vendor_ramdisk00` ~28 MiB); the six compressed profile directories add about
+250 MiB. All individual files are below GitHub's 100 MiB hard limit. The
 repository intentionally commits these profile inputs so cloud builds are
 reproducible without downloading firmware; the legacy import path
 `prebuilt/aosp/` stays local/untracked.

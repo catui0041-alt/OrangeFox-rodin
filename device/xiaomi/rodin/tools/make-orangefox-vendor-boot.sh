@@ -7,8 +7,9 @@
 # be regenerated for each firmware profile:
 #
 #   * the stock platform fragment belonging to the selected profile
-#     (OS3 Global/China 244 modules, OS4 Global/China 247 modules; every normal
-#     first-stage file preserved and recompressed to zstd only to fit)
+#     (OS3 Global/China 244 modules, OS4 Global/China 247 modules, AOSP/Halcyon
+#     platforms kept as shipped with LZ4 legacy; every normal first-stage file
+#     preserved)
 #   * the stock board DTB and its MediaTek wrapper from that profile's stock
 #     image, copied and patched only to remove mediatek,usb-offload from xHCI so
 #     recovery USB/ADB can enumerate; committed stock files are never modified
@@ -391,7 +392,7 @@ PY
         echo "== ${PID}: universal multi-kernel platform ready (${P_MODULES} modules across 6.6.118 + 6.6.89 + 6.6.143 AOSP/OSS + 6.6.143 LineageOS 24)"
         cp -f "${P_PLATFORM_CPIO}" "${P_SANITIZED_CPIO}"
     else
-        echo "== ${PID}: AOSP platform kept as shipped (HyperOS sanitizer not applied)"
+        echo "== ${PID}: AOSP/Halcyon platform kept as shipped (HyperOS sanitizer not applied)"
         cp -f "${P_PLATFORM_CPIO}" "${P_SANITIZED_CPIO}"
     fi
 

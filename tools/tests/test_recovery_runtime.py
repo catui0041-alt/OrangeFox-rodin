@@ -849,6 +849,20 @@ class SafetyTests(unittest.TestCase):
             self.assertIn("[OK] known profile tag: HyperOS",
                           (tmp / "rodin-safety.txt").read_text())
 
+            halcyon_image = td / "OrangeFox-rodin-Halcyon-AVB-DISABLED.img"
+            with open(halcyon_image, "wb") as handle:
+                handle.truncate(67108864)
+            (td / (halcyon_image.name + ".sha256")).write_text(
+                f"{digest.hexdigest()}  {halcyon_image.name}\n"
+            )
+            halcyon_ok = subprocess.run(
+                ["sh", str(script), "check", str(halcyon_image)], env=env,
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(halcyon_ok.returncode, 0, halcyon_ok.stderr)
+            self.assertIn("[OK] known profile tag: Halcyon",
+                          (tmp / "rodin-safety.txt").read_text())
+
             sidecar.write_text("0" * 64 + f"  {image.name}\n")
             bad = subprocess.run(["sh", str(script), "check", str(image)], env=env,
                                  capture_output=True, text=True, timeout=60)

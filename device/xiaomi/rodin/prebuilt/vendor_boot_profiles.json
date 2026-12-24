@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Firmware vendor_boot profiles for rodin: universal (all-in-one HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS + LineageOS 24 across GKI 6.6.77-6.6.143+), one unified HyperOS profile (hos), plus separate aosp16 and aosp17 profiles (8 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, module count/vermagic, and stock AVB footer fingerprint. The universal profile additionally pins its rexprjkt OSS and LineageOS 24 module-source CPIO archives. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
+  "note": "Firmware vendor_boot profiles for rodin: universal (all-in-one HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS + LineageOS 24 across GKI 6.6.77-6.6.143+), one unified HyperOS profile (hos), separate aosp16 and aosp17 profiles, and a dedicated halcyon profile for the POCO/halcyon_rodin Android 17 build with kernel 6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c (10 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, module count/vermagic, and stock AVB footer fingerprint. The universal profile additionally pins its rexprjkt OSS and LineageOS 24 module-source CPIO archives. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
   "shared_dtb": {
     "path": "prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped",
     "sha256": "3417cb52607069aa942da6d7d323886cd753d2ea181783d0c05f1f12861d9cc6",
@@ -129,6 +129,28 @@
       "module_count": 226,
       "module_vermagic": null,
       "avb_fingerprint": "POCO/custom_rodin/rodin:17/CP2A.260605.016/eng.naokos:userdebug/release-keys"
+    },
+    "halcyon": {
+      "title": "Halcyon (kana-vane-hota 6.6.143)",
+      "os": "Halcyon",
+      "os_version": "Android 17 (CP2A.260605.016, 6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c)",
+      "region": "custom",
+      "kind": "aosp",
+      "file_tag": "Halcyon",
+      "stock_image": "prebuilt/profiles/halcyon/vendor_boot_stock.img.zst",
+      "stock_image_encoding": "zstd",
+      "stock_image_sha256": "2474dd13d56cfa5c2803852108a130fae999d4f9990ce7253eb31b226bc37c83",
+      "stock_image_size": 67108864,
+      "platform": "prebuilt/profiles/halcyon/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "d3a7641a2ec517018b4e2daf4cdc629009e989a861b474dc219c02cf28d959fc",
+      "bootconfig": "prebuilt/profiles/halcyon/bootconfig",
+      "module_count": 225,
+      "module_vermagic": "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c",
+      "boot_image_sha256": "31b138ee67b35991d7f28564d09f8d05c6211cb104255de7f42a0833fd897221",
+      "boot_image_size": 67108864,
+      "boot_kernel_vermagic": "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c",
+      "avb_fingerprint": "POCO/halcyon_rodin/rodin:17/CP2A.260605.016/eng.buxx:userdebug/release-keys"
     }
   }
 }

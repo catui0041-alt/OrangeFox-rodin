@@ -5,7 +5,7 @@
 # Extracts a separate AOSP ROM's platform ramdisk and bootconfig from its
 # vendor_boot.img (64 MiB, header v4) into prebuilt/aosp/ for the legacy
 # make-vendor-boot.sh path. The supervised OrangeFox build uses the pinned
-# aosp16/aosp17 profiles in prebuilt/vendor_boot_profiles.json instead. A pinned
+# aosp16/aosp17/halcyon profiles in prebuilt/vendor_boot_profiles.json instead. A pinned
 # HyperOS stock image, platform CPIO or AVB fingerprint is rejected before
 # anything is written.
 #
@@ -67,4 +67,4 @@ echo
 echo "== imported into ${DEST#"${DEVICE_DIR}"/}"
 sha256sum "${DEST}/vendor_ramdisk00" "${DEST}/bootconfig" "${DEST}/vendor_boot_stock.img"
 echo
-echo "Legacy import complete. The OrangeFox build uses the pinned aosp16/aosp17 profiles in prebuilt/vendor_boot_profiles.json."
+echo "Legacy import complete. The OrangeFox build uses the pinned aosp16/aosp17/halcyon profiles in prebuilt/vendor_boot_profiles.json."
