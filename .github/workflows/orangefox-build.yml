@@ -913,8 +913,12 @@ jobs:
               headers={**headers, "Content-Type": "application/json"},
               method="POST",
           )
-          with urllib.request.urlopen(create, timeout=120) as resp:
-              release = json.load(resp)
+          try:
+              with urllib.request.urlopen(create, timeout=120) as resp:
+                  release = json.load(resp)
+          except urllib.error.HTTPError as exc:
+              err_body = exc.read().decode("utf-8", errors="replace")
+              raise SystemExit(f"release create failed: HTTP {exc.code}: {err_body}")
           upload_url = release["upload_url"].split("{", 1)[0]
 
           files = []
