@@ -125,6 +125,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sh -n device/xiaomi/rodin/installer/anykernel.sh
           python3 -m unittest tools.tests.test_vbpatch
           install -d out
           aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -Werror \
@@ -695,6 +696,31 @@ jobs:
           rm -f "$zip_path"
           ( cd "$stage" && zip -r9 "$zip_path" META-INF tools anykernel.sh universal.img )
           unzip -t "$zip_path" >/dev/null
+          python3 - "$zip_path" "$universal_img" <<'PY'
+          import hashlib, sys, zipfile
+          zpath, uimg = sys.argv[1], sys.argv[2]
+          required = (
+              "META-INF/com/google/android/update-binary",
+              "anykernel.sh",
+              "tools/ak3-core.sh",
+              "tools/rodin_vbpatch",
+              "universal.img",
+          )
+          with zipfile.ZipFile(zpath) as zf:
+              names = set(zf.namelist())
+              missing = [r for r in required if r not in names]
+              if missing:
+                  raise SystemExit(f"missing entries in ZIP: {missing}")
+              info = zf.getinfo("universal.img")
+              if info.file_size != 67108864:
+                  raise SystemExit(f"universal.img size={info.file_size}, expected 67108864")
+              z_sha = hashlib.sha256(zf.read("universal.img")).hexdigest()
+          with open(uimg, "rb") as fh:
+              u_sha = hashlib.sha256(fh.read()).hexdigest()
+          if z_sha != u_sha:
+              raise SystemExit(f"universal.img SHA mismatch inside ZIP: {z_sha} != {u_sha}")
+          print(f"ZIP contents verified OK (universal.img sha256={z_sha})")
+          PY
           ( cd "$images_dir" && sha256sum "$zip_name" > "${zip_name}.sha256" )
           cat "${images_dir}/${zip_name}.sha256" >> "${images_dir}/RODIN-ORANGEFOX-SHA256SUMS.txt"
           ( cd "$images_dir" && sha256sum --check --strict RODIN-ORANGEFOX-SHA256SUMS.txt )

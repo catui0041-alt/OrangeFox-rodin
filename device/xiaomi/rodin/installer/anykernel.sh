@@ -18,6 +18,8 @@ do.cleanup=1
 do.cleanuponabort=0
 device.name1=rodin
 device.name2=rodin_global
+device.name3=rodin_in
+device.name4=rodin_cn
 supported.versions=
 supported.patchlevels=
 supported.vendorpatchlevels=
@@ -27,7 +29,7 @@ supported.vendorpatchlevels=
 BLOCK=vendor_boot;
 IS_SLOT_DEVICE=1;
 RAMDISK_COMPRESSION=auto;
-PATCH_VBMETA_FLAG=auto;
+PATCH_VBMETA_FLAG=0;
 
 ## AnyKernel methods (DO NOT CHANGE)
 . tools/ak3-core.sh;
@@ -45,22 +47,57 @@ PATCH_LOG="$AKHOME/vbpatch.log"
 [ -f "$UNIVERSAL" ] || abort "Missing universal.img in installer ZIP."
 chmod 755 "$VBPATCH" || abort "Failed to chmod tools/rodin_vbpatch."
 
+# Check target partition size before reading or writing
+if command -v blockdev >/dev/null 2>&1; then
+  part_bytes=$(blockdev --getsize64 "$BLOCK" 2>/dev/null || true)
+  case "$part_bytes" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$part_bytes" -lt "$EXPECTED_SIZE" ]; then
+        abort "Target partition $BLOCK is too small ($part_bytes bytes < $EXPECTED_SIZE)."
+      elif [ "$part_bytes" -gt "$EXPECTED_SIZE" ]; then
+        ui_print "- Note: $BLOCK size is $part_bytes bytes (flashing $EXPECTED_SIZE bytes)."
+      fi
+      ;;
+  esac
+fi
+
 ui_print "- Dumping current vendor_boot ($BLOCK)..."
 dd if="$BLOCK" of="$CUR" bs=4096 || abort "Failed to dump current vendor_boot."
 cur_size=$(wc -c < "$CUR" | tr -d ' \t\r\n')
 [ -n "$cur_size" ] && [ "$cur_size" -ge 4096 ] || abort "Dumped vendor_boot is unexpectedly small ($cur_size bytes)."
+if [ "$cur_size" -ne "$EXPECTED_SIZE" ]; then
+  ui_print "- Note: dumped vendor_boot size is $cur_size bytes (expected $EXPECTED_SIZE)."
+fi
 
-# Best-effort backup to internal storage
+# Best-effort backup to internal storage (works in both KernelFlasher and recovery)
 ts=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo "backup")
-backup_path="/sdcard/Download/vendor_boot_backup${SLOT}_${ts}.img"
-if [ -d /sdcard/Download ] && [ -w /sdcard/Download ]; then
-  if cp -f "$CUR" "$backup_path" 2>/dev/null; then
+backup_dir=""
+for cand in /sdcard/Download /storage/emulated/0/Download /data/media/0/Download; do
+  if [ -d "$cand" ] && [ -w "$cand" ]; then
+    backup_dir="$cand"
+    break
+  fi
+done
+if [ -n "$backup_dir" ]; then
+  backup_path="${backup_dir}/vendor_boot_backup${SLOT}_${ts}.img"
+  avail_kb=""
+  if command -v df >/dev/null 2>&1; then
+    avail_kb=$(df -k "$backup_dir" 2>/dev/null | awk 'NR==2 {print $4}' | tr -d ' ')
+  fi
+  case "$avail_kb" in
+    ''|*[!0-9]*) ok_space=1 ;;
+    *) [ "$avail_kb" -ge 71680 ] && ok_space=1 || ok_space=0 ;;
+  esac
+  if [ "$ok_space" = "1" ] && cp -f "$CUR" "$backup_path" 2>/dev/null; then
     ui_print "- Backup saved: $backup_path"
   else
     ui_print "- Warning: could not write backup to $backup_path (continuing)."
+    backup_path=""
   fi
 else
-  ui_print "- Warning: /sdcard/Download not writable; skipping backup."
+  ui_print "- Warning: Download folder not writable; skipping backup."
+  backup_path=""
 fi
 
 ui_print "- Repacking vendor_boot with OrangeFox recovery..."
@@ -70,15 +107,18 @@ if [ -f "$PATCH_LOG" ]; then
   while IFS= read -r line; do
     [ -n "$line" ] && ui_print "  $line"
   done < "$PATCH_LOG"
+  [ -n "$backup_dir" ] && cp -f "$PATCH_LOG" "${backup_dir}/rodin-vbpatch-${ts}.log" 2>/dev/null || true
 fi
 
 case "$rc" in
   0)
     FLASH_IMG="$NEW"
+    MODE_LABEL="REPACK (preserved current ROM/kernel platform)"
     ui_print "- Repack succeeded: kept your current ROM/kernel platform modules, DTB (usb-offload patched), bootconfig, and cmdline."
     ;;
   3)
     FLASH_IMG="$UNIVERSAL"
+    MODE_LABEL="FALLBACK (bundled universal.img)"
     ui_print "- Current platform + OrangeFox recovery exceeds 62 MB budget (typical on stock HyperOS)."
     ui_print "- Falling back to bundled Universal AVB-DISABLED image."
     ;;
@@ -91,9 +131,10 @@ flash_size=$(wc -c < "$FLASH_IMG" | tr -d ' \t\r\n')
 [ "$flash_size" = "$EXPECTED_SIZE" ] || abort "Unexpected image size: $flash_size bytes (expected $EXPECTED_SIZE). Aborting without flashing."
 
 blockdev --setrw "$BLOCK" 2>/dev/null || true
-ui_print "- Flashing $BLOCK..."
-dd if="$FLASH_IMG" of="$BLOCK" bs=4096 conv=fsync || abort "Failed to write $BLOCK."
+ui_print "- Flashing $BLOCK ($MODE_LABEL)..."
+dd if="$FLASH_IMG" of="$BLOCK" bs=4096 || abort "Failed to write $BLOCK."
 sync
+blockdev --flushbufs "$BLOCK" 2>/dev/null || true
 
 ui_print "- Verifying flashed vendor_boot..."
 want_sha=$(sha256sum "$FLASH_IMG" | awk '{print $1}')
@@ -102,6 +143,9 @@ if [ -z "$want_sha" ] || [ "$want_sha" != "$got_sha" ]; then
   abort "Readback SHA-256 mismatch! expected=$want_sha got=$got_sha"
 fi
 
+rm -f "$CUR" "$NEW" 2>/dev/null || true
 ui_print "- Verified OK (SHA-256: $want_sha)"
+ui_print "- Mode: $MODE_LABEL"
+[ -n "$backup_path" ] && ui_print "- Rollback backup: $backup_path"
 ui_print " " "Done! OrangeFox Recovery installed to $BLOCK."
 ui_print "NOTE: vbmeta verification must already be disabled on this device."

@@ -136,6 +136,23 @@ if ($lower.EndsWith('.img')) {
                 Warn "A/B OTA payload zip: it must match the exact installed build and slot"
             } elseif ($names -contains 'META-INF/com/google/android/update-binary') {
                 Ok "zip contains an update-binary installer"
+                if ($name -like 'OrangeFox-rodin-*-KernelFlasher.zip') {
+                    $missing = @('anykernel.sh', 'tools/ak3-core.sh', 'tools/rodin_vbpatch', 'universal.img') |
+                        Where-Object { $names -notcontains $_ }
+                    if ($missing.Count -gt 0) {
+                        Bad "KernelFlasher zip is missing: $($missing -join ', ')"
+                    } else {
+                        Ok "KernelFlasher zip contains anykernel.sh, ak3-core.sh, rodin_vbpatch and universal.img"
+                    }
+                    $uni = $zip.GetEntry('universal.img')
+                    if ($null -ne $uni) {
+                        if ($uni.Length -eq 67108864) {
+                            Ok "bundled universal.img size is 67108864 bytes"
+                        } else {
+                            Bad "bundled universal.img size is $($uni.Length), expected 67108864"
+                        }
+                    }
+                }
             } else {
                 Warn "zip type is unknown (no update-binary or payload_properties.txt)"
             }

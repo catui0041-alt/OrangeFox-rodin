@@ -51,7 +51,7 @@ class VbPatchTests(unittest.TestCase):
             raise AssertionError(res.stderr)
         cls.stock = {}
         for name, profile in (("hos", "os4_global"), ("aosp16", "aosp16"),
-                              ("aosp17", "aosp17")):
+                              ("aosp17", "aosp17"), ("halcyon", "halcyon")):
             dst = cls.tmp / f"{name}.img"
             subprocess.check_call([
                 "zstd", "-d", "-q", "-f",
@@ -158,6 +158,42 @@ class VbPatchTests(unittest.TestCase):
         self.assertEqual([e["type"] for e in new.ramdisks], [1, 2])
         self.assertEqual(new.ramdisks[1]["name"], "recovery")
         self.assertEqual(new.ramdisks[1]["data"], recovery)
+
+    def test_check_mode_writes_nothing_and_reports_margin(self) -> None:
+        uni = self.make_universal(b"\x02\x21\x4c\x18" + b"C" * 8192)
+        res, out = self.run_tool(self.stock["aosp16"], uni, "--check")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(out.exists())
+        self.assertIn("ok (check)", res.stdout)
+        self.assertIn("budget_margin=", res.stdout)
+        self.assertIn("avb_footer_dropped=1", res.stdout)
+        self.assertIn("bootconfig_bytes=", res.stdout)
+
+    def test_idempotent_double_repack_simulates_upgrade(self) -> None:
+        uni = self.make_universal(b"\x02\x21\x4c\x18" + b"U" * 16384)
+        res1, out1 = self.run_tool(self.stock["halcyon"], uni)
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        self.assertIn("avb_footer_dropped=1", res1.stdout)
+        first = self.tmp / "first.img"
+        first.write_bytes(out1.read_bytes())
+        res2, out2 = self.run_tool(first, uni)
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertIn("dtb_props_removed=0", res2.stdout)
+        self.assertIn("avb_footer_dropped=0", res2.stdout)
+        self.assertEqual(out2.read_bytes(), first.read_bytes())
+
+    def test_invalid_cli_options_exit_2(self) -> None:
+        uni = self.make_universal(b"\x02\x21\x4c\x18" + b"x" * 4096)
+        for flags in (
+            ("--budget", "-1"),
+            ("--budget", "0"),
+            ("--budget", "abc"),
+            ("--size", "1234"),
+            ("--unknown",),
+        ):
+            res, out = self.run_tool(self.stock["aosp16"], uni, *flags)
+            self.assertEqual(res.returncode, 2, f"flags={flags} rc={res.returncode}")
+            self.assertFalse(out.exists())
 
 
 if __name__ == "__main__":

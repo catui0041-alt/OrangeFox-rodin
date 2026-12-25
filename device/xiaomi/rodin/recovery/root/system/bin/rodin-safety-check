@@ -252,6 +252,25 @@ check_target() {
                         warn "A/B OTA payload zip: it must match the exact installed build and slot"
                     elif printf '%s\n' "${entries}" | grep -q 'META-INF/com/google/android/update-binary'; then
                         ok "zip contains an update-binary installer"
+                        case "${base}" in
+                            OrangeFox-rodin-*-KernelFlasher.zip)
+                                kf_missing=""
+                                for req in anykernel.sh tools/ak3-core.sh tools/rodin_vbpatch universal.img; do
+                                    printf '%s\n' "${entries}" | awk '{print $NF}' | grep -Fxq "${req}" || kf_missing="${kf_missing} ${req}"
+                                done
+                                if [ -n "${kf_missing}" ]; then
+                                    bad "KernelFlasher zip is missing:${kf_missing}"
+                                else
+                                    ok "KernelFlasher zip contains anykernel.sh, ak3-core.sh, rodin_vbpatch and universal.img"
+                                fi
+                                uni_size="$(printf '%s\n' "${entries}" | awk '$NF == "universal.img" { print $1; exit }')"
+                                case "${uni_size}" in
+                                    67108864) ok "bundled universal.img size is 67108864 bytes" ;;
+                                    ''|*[!0-9]*) warn "could not verify bundled universal.img uncompressed size" ;;
+                                    *) bad "bundled universal.img size is ${uni_size}, expected 67108864" ;;
+                                esac
+                                ;;
+                        esac
                     else
                         warn "zip type is unknown (no update-binary or payload_properties.txt)"
                     fi

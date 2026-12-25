@@ -23,6 +23,7 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,6 +98,26 @@ static size_t align_up(size_t v)
     return (v + PAGE - 1) / PAGE * PAGE;
 }
 
+static int parse_u64(const char *s, unsigned long long *out)
+{
+    char *end = NULL;
+    unsigned long long v;
+
+    if (!s || !*s || s[0] == '-' || s[0] == '+' || s[0] == ' ' || s[0] == '\t')
+        return -1;
+    errno = 0;
+    v = strtoull(s, &end, 10);
+    if (errno != 0 || !end || *end != '\0')
+        return -1;
+    *out = v;
+    return 0;
+}
+
+static int has_avb_footer(const uint8_t *raw, size_t size)
+{
+    return size >= 64 && memcmp(raw + size - 64, "AVBf", 4) == 0;
+}
+
 static uint8_t *read_file(const char *path, size_t *size)
 {
     FILE *fp = fopen(path, "rb");
@@ -154,8 +175,9 @@ static int fdt_scan(const uint8_t *f, size_t total, size_t *span_start,
     off_str = be32(f + 12);
     size_str = be32(f + 32);
     size_struct = be32(f + 36);
-    if (off_struct < 40 || (size_t)off_struct + size_struct > total ||
-        (size_t)off_str + size_str > total || size_struct < 4)
+    if (off_struct < 40 || off_struct > total ||
+        size_struct > total - off_struct || off_str > total ||
+        size_str > total - off_str || size_struct < 4)
         return -1;
     strings = (const char *)f + off_str;
     pos = off_struct;
@@ -289,7 +311,8 @@ static int dtb_patch(const uint8_t *blob, size_t len, uint8_t **out,
     if (len >= 40 && be32(blob) == WRAPPER_MAGIC) {
         uint32_t inner_off = be32(blob + 36), inner_size = be32(blob + 32);
 
-        if (inner_off < 40 || (size_t)inner_off + inner_size > len ||
+        if (inner_off < 40 || inner_off > len || inner_size < 40 ||
+            inner_size > len - inner_off ||
             be32(blob + inner_off) != FDT_MAGIC ||
             be32(blob + inner_off + 4) != inner_size)
             return -1;
@@ -379,15 +402,15 @@ static int vb_parse(vb_t *vb, const uint8_t *raw, size_t size, const char *label
 
     if (vb->entry_num == 0 || vb->entry_num > MAX_ENTRIES ||
         vb->entry_size < ENTRY_MIN_SIZE || vb->entry_size > PAGE ||
-        vb->table_size < vb->entry_num * vb->entry_size) {
+        (uint64_t)vb->table_size < (uint64_t)vb->entry_num * vb->entry_size) {
         die_msg("invalid ramdisk table", label);
         return -1;
     }
-    ramdisk_end = (size_t)PAGE + vb->ramdisk_size;
-    if (ramdisk_end > size) {
+    if ((uint64_t)vb->ramdisk_size > size - PAGE) {
         die_msg("ramdisk section is truncated", label);
         return -1;
     }
+    ramdisk_end = (size_t)PAGE + vb->ramdisk_size;
     vb->dtb_start = align_up(ramdisk_end);
     if (vb->dtb_start >= size) {
         die_msg("missing DTB section", label);
@@ -402,24 +425,26 @@ static int vb_parse(vb_t *vb, const uint8_t *raw, size_t size, const char *label
         return -1;
     }
     vb->dtb_delta = (size_t)(hit - (raw + vb->dtb_start));
-    dtb_end = vb->dtb_start + vb->dtb_delta + vb->dtb_size;
-    if (dtb_end > size) {
+    if (vb->dtb_delta > size - vb->dtb_start ||
+        vb->dtb_size > size - vb->dtb_start - vb->dtb_delta) {
         die_msg("DTB is truncated", label);
         return -1;
     }
+    dtb_end = vb->dtb_start + vb->dtb_delta + vb->dtb_size;
     vb->table_start = align_up(dtb_end);
-    if (vb->table_start + (size_t)vb->entry_num * vb->entry_size > size) {
+    if (vb->table_start > size || vb->table_size > size - vb->table_start) {
         die_msg("ramdisk table is truncated", label);
         return -1;
     }
     vb->bootconfig_start = align_up(vb->table_start + vb->table_size);
     if (vb->bootconfig_size &&
-        vb->bootconfig_start + vb->bootconfig_size > size) {
+        (vb->bootconfig_start > size ||
+         vb->bootconfig_size > size - vb->bootconfig_start)) {
         die_msg("bootconfig is truncated", label);
         return -1;
     }
     for (i = 0; i < vb->entry_num; i++) {
-        const uint8_t *row = raw + vb->table_start + i * vb->entry_size;
+        const uint8_t *row = raw + vb->table_start + (size_t)i * vb->entry_size;
 
         e = le32(row);
         if ((uint64_t)le32(row + 4) + e > vb->ramdisk_size) {
@@ -464,35 +489,46 @@ static int write_file(const char *path, const uint8_t *buf, size_t size)
 int main(int argc, char **argv)
 {
     size_t cur_size, uni_size, out_size = DEFAULT_SIZE;
-    unsigned long long budget = DEFAULT_BUDGET;
+    unsigned long long budget = DEFAULT_BUDGET, parsed_size;
     uint8_t *cur_raw = NULL, *uni_raw = NULL, *dtb = NULL, *out = NULL;
-    size_t dtb_len = 0, pos, total_rd = 0, dtb_start, table_start, bc_start, end;
+    size_t dtb_len = 0, pos, total_rd = 0, other_rd = 0;
+    size_t dtb_start, table_start, bc_start, end;
     const uint8_t *rec_data = NULL;
     uint32_t rec_size = 0, i, n_out, replaced = 0, platform_size = 0;
-    int dtb_removed = 0, rc = RC_ERR;
-    vb_t cur, uni;
+    int dtb_removed = 0, avb_dropped = 0, check_only = 0, rc = RC_ERR;
+    vb_t cur, uni, chk;
     ent_t ents[MAX_ENTRIES + 1];
     int a;
 
     if (argc < 4) {
         fprintf(stderr,
                 "usage: %s <current_vendor_boot.img> <orangefox_vendor_boot.img> "
-                "<out.img> [--budget BYTES] [--size BYTES]\n",
+                "<out.img> [--budget BYTES] [--size BYTES] [--check]\n",
                 argv[0]);
         return RC_ERR;
     }
     for (a = 4; a < argc; a++) {
         if (!strcmp(argv[a], "--budget") && a + 1 < argc) {
-            budget = strtoull(argv[++a], NULL, 10);
+            if (parse_u64(argv[++a], &budget) != 0 || budget == 0) {
+                die_msg("invalid --budget value", argv[a]);
+                return RC_ERR;
+            }
         } else if (!strcmp(argv[a], "--size") && a + 1 < argc) {
-            out_size = (size_t)strtoull(argv[++a], NULL, 10);
+            if (parse_u64(argv[++a], &parsed_size) != 0 ||
+                parsed_size > UINT32_MAX) {
+                die_msg("invalid --size value", argv[a]);
+                return RC_ERR;
+            }
+            out_size = (size_t)parsed_size;
+        } else if (!strcmp(argv[a], "--check")) {
+            check_only = 1;
         } else {
             die_msg("unknown option", argv[a]);
             return RC_ERR;
         }
     }
     if (out_size < 2 * PAGE || out_size % PAGE) {
-        die_msg("--size must be a multiple of 4096", NULL);
+        die_msg("--size must be a multiple of 4096 (>= 8192)", NULL);
         return RC_ERR;
     }
 
@@ -503,6 +539,7 @@ int main(int argc, char **argv)
     if (vb_parse(&cur, cur_raw, cur_size, "current vendor_boot") != 0 ||
         vb_parse(&uni, uni_raw, uni_size, "OrangeFox vendor_boot") != 0)
         goto done;
+    avb_dropped = has_avb_footer(cur_raw, cur_size);
 
     for (i = 0; i < uni.entry_num; i++) {
         if (le32(vb_row(&uni, i) + 8) == TYPE_RECOVERY && le32(vb_row(&uni, i)) > 0) {
@@ -530,6 +567,8 @@ int main(int argc, char **argv)
             ents[i].data = rec_data;
             ents[i].size = rec_size;
             replaced = 1;
+        } else if (ents[i].type != 1) {
+            other_rd += ents[i].size;
         }
     }
     if (!replaced) {
@@ -543,24 +582,71 @@ int main(int argc, char **argv)
         ents[n_out].size = rec_size;
         n_out++;
     }
-    for (i = 0; i < n_out; i++)
+    for (i = 0; i < n_out; i++) {
+        if ((uint64_t)total_rd + ents[i].size > UINT32_MAX) {
+            die_msg("combined ramdisk size exceeds uint32 limit", NULL);
+            rc = RC_NOFIT;
+            goto done;
+        }
         total_rd += ents[i].size;
+    }
 
     if (dtb_patch(cur_raw + cur.dtb_start, cur.dtb_delta + cur.dtb_size, &dtb,
                   &dtb_len, &dtb_removed) != 0) {
         die_msg("malformed device tree in the current vendor_boot", NULL);
         goto done;
     }
+    if (dtb_len < cur.dtb_delta || dtb_len - cur.dtb_delta > UINT32_MAX ||
+        (uint64_t)n_out * cur.entry_size > UINT32_MAX) {
+        die_msg("header field overflow in repacked vendor_boot", NULL);
+        goto done;
+    }
 
+    if (total_rd >= budget) {
+        fprintf(stderr,
+                "rodin_vbpatch: does not fit: ramdisks %zu B (budget %llu, excess %llu B)\n",
+                total_rd, budget, (unsigned long long)total_rd - budget + 1);
+        rc = RC_NOFIT;
+        goto done;
+    }
+    if (total_rd > out_size - PAGE) {
+        fprintf(stderr,
+                "rodin_vbpatch: does not fit: ramdisks %zu B exceed image size %zu B\n",
+                total_rd, out_size);
+        rc = RC_NOFIT;
+        goto done;
+    }
     pos = (size_t)PAGE + total_rd;
     dtb_start = align_up(pos);
-    table_start = align_up(dtb_start + dtb_len);
-    bc_start = align_up(table_start + (size_t)n_out * cur.entry_size);
-    end = align_up(bc_start + cur.bootconfig_size);
-    if (total_rd >= budget || end > out_size) {
+    if (dtb_start > out_size || dtb_len > out_size - dtb_start) {
         fprintf(stderr,
-                "rodin_vbpatch: does not fit: ramdisks %zu B (budget %llu), image %zu B (limit %zu)\n",
-                total_rd, budget, end, out_size);
+                "rodin_vbpatch: does not fit: DTB (%zu B) overflows image size %zu B\n",
+                dtb_len, out_size);
+        rc = RC_NOFIT;
+        goto done;
+    }
+    table_start = align_up(dtb_start + dtb_len);
+    if (table_start > out_size ||
+        (size_t)n_out * cur.entry_size > out_size - table_start) {
+        fprintf(stderr,
+                "rodin_vbpatch: does not fit: ramdisk table overflows image size %zu B\n",
+                out_size);
+        rc = RC_NOFIT;
+        goto done;
+    }
+    bc_start = align_up(table_start + (size_t)n_out * cur.entry_size);
+    if (bc_start > out_size || cur.bootconfig_size > out_size - bc_start) {
+        fprintf(stderr,
+                "rodin_vbpatch: does not fit: bootconfig (%u B) overflows image size %zu B\n",
+                cur.bootconfig_size, out_size);
+        rc = RC_NOFIT;
+        goto done;
+    }
+    end = align_up(bc_start + cur.bootconfig_size);
+    if (end > out_size) {
+        fprintf(stderr,
+                "rodin_vbpatch: does not fit: image %zu B (limit %zu B, excess %zu B)\n",
+                end, out_size, end - out_size);
         rc = RC_NOFIT;
         goto done;
     }
@@ -597,11 +683,23 @@ int main(int argc, char **argv)
     if (cur.bootconfig_size)
         memcpy(out + bc_start, cur_raw + cur.bootconfig_start, cur.bootconfig_size);
 
-    if (write_file(argv[3], out, out_size) != 0)
+    if (vb_parse(&chk, out, out_size, "repacked output") != 0 ||
+        chk.ramdisk_size != (uint32_t)total_rd ||
+        chk.entry_num != n_out ||
+        chk.dtb_size != (uint32_t)(dtb_len - cur.dtb_delta) ||
+        chk.bootconfig_size != cur.bootconfig_size) {
+        die_msg("self-verification of repacked output failed", NULL);
         goto done;
-    printf("ok replaced_recovery=%u platform_bytes=%u recovery_bytes=%u "
-           "dtb_props_removed=%d ramdisk_bytes=%zu\n",
-           replaced, platform_size, rec_size, dtb_removed, total_rd);
+    }
+
+    if (!check_only && write_file(argv[3], out, out_size) != 0)
+        goto done;
+    printf("ok%s replaced_recovery=%u platform_bytes=%u recovery_bytes=%u "
+           "other_ramdisk_bytes=%zu bootconfig_bytes=%u dtb_props_removed=%d "
+           "avb_footer_dropped=%d ramdisk_bytes=%zu budget_margin=%llu\n",
+           check_only ? " (check)" : "",
+           replaced, platform_size, rec_size, other_rd, cur.bootconfig_size,
+           dtb_removed, avb_dropped, total_rd, budget - total_rd);
     rc = RC_OK;
 
 done:
