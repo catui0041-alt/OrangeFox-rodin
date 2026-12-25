@@ -113,6 +113,14 @@ bash device/xiaomi/rodin/tools/make-vendor-boot.sh
 وصورة `vendor_boot-rodin-HOS/AOSP-*` تخص المسار القديم `make-vendor-boot.sh`
 فقط.
 
+## 3.6) حزمة KernelFlasher (`OrangeFox-rodin-Universal-KernelFlasher.zip`)
+
+بالإضافة إلى صورتي `OrangeFox-rodin-Universal-AVB-{ENABLED,DISABLED}.img`، يُنتج الـ workflow حزمة ZIP بأسلوب AnyKernel3 يمكن تفليشها مباشرة عبر تطبيق **KernelFlasher** (أو من داخل الريكفري):
+- تسحب `vendor_boot` الحالي للفتحة النشطة وتحفظ نسخة احتياطية في `/sdcard/Download/` إن أمكن.
+- تستعمل الأداة الثابتة `tools/rodin_vbpatch` لاستبدال جزئية الاسترجاع فقط بـ OrangeFox مع الحفاظ على منصة الروم/النواة الحالية والـ DTB (مع ترقيع `mediatek,usb-offload`) والـ bootconfig والـ cmdline.
+- إذا تجاوز مجموع الـ ramdisk ميزانية 62,000,000 بايت (كما في منصة HyperOS الأصلية بحجم 29 ميجا)، تتراجع تلقائياً إلى تفليش `universal.img` المدمج ثم تتحقق من SHA-256 بعد القراءة العكسية.
+- **شرط مهم**: يجب أن يكون التحقق من `vbmeta` معطّلاً مسبقاً على الجهاز.
+
 ## 4) الفلاش
 
 ```bash

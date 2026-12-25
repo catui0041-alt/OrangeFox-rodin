@@ -88,6 +88,9 @@ required=(
     "tools/windows/rodin-flash-safety.bat"
     "tools/windows/rodin-flash-safety.ps1"
     "device/xiaomi/rodin/tools/patch-orangefox-recovery.py"
+    "device/xiaomi/rodin/tools/rodin-vbpatch/rodin_vbpatch.c"
+    "device/xiaomi/rodin/installer/anykernel.sh"
+    "tools/tests/test_vbpatch.py"
     "tools/setup-swap.sh"
     ".github/workflows/orangefox-build.yml"
     ".github/actionlint.yaml"
@@ -882,11 +885,14 @@ fi
 if grep -qF 'rodin-flash-safety.bat' "${ofox_workflow}" &&
    grep -qF 'rodin-flash-safety.ps1' "${ofox_workflow}" &&
    grep -qF 'pre-flash safety report is shown in OrangeFox' "${ofox_workflow}" &&
-   grep -qF 'rodin-flash-safety.bat' "${ofox_workflow}" &&
-   ! grep -qE 'zip .*OrangeFox|OrangeFox.*\.zip' "${ofox_workflow}"; then
-    pass "the workflow publishes the .bat/.ps1 helper with individual image assets and documents the safety check (no image ZIP)"
+   grep -qF 'OrangeFox-rodin-Universal-KernelFlasher.zip' "${ofox_workflow}" &&
+   grep -qF 'aarch64-linux-gnu-gcc -O2 -static' "${ofox_workflow}" &&
+   grep -qF '41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1' "${ofox_workflow}" &&
+   grep -qF 'anykernel.sh' "${ofox_workflow}" &&
+   grep -qF 'rodin_vbpatch' "${ofox_workflow}"; then
+    pass "the workflow publishes the .bat/.ps1 helper, universal .img pair and KernelFlasher repack ZIP"
 else
-    fail "the workflow does not publish or document the Windows safety helper correctly"
+    fail "the workflow is missing the Windows safety helper or KernelFlasher repack ZIP build step"
 fi
 
 note "AVB footer room"

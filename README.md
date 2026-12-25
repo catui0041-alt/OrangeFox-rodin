@@ -51,6 +51,12 @@ rodin ليس جهاز recovery تقليدي:
 الهاتف. لا توقّع الصورة بمفتاح: الصورة الأصلية `algorithm NONE` والعيب الحقيقي
 في التوقيع بمفتاح اختبار أن شكله مختلف (2112 بايت بدل 704).
 
+### مخرجات البناء السحابي (Universal `.img` + KernelFlasher `.zip`)
+
+يبني الـ workflow حالياً مخرجين فقط لتسريع دورة البناء والنشر:
+1. **`OrangeFox-rodin-Universal-AVB-ENABLED.img`** و**`OrangeFox-rodin-Universal-AVB-DISABLED.img`**: النسخة الشاملة `.img` (تضم وحدات HyperOS 3/4 وAOSP 16/17 وrexprjkt OSS 16.2/17.0 وLineageOS 24 وHalcyon مع مطابقة GKI KMI الذكية).
+2. **`OrangeFox-rodin-Universal-KernelFlasher.zip`**: حزمة تثبيت بأسلوب AnyKernel3 تُفلّش عبر **KernelFlasher** أو من الريكفري؛ تقرأ قسم `vendor_boot` الحالي على جهازك وتحتفظ بوحدات الروم/النواة والـ DTB (مع إزالة `mediatek,usb-offload`) والـ bootconfig والـ cmdline وتستبدل جزئية الريكفري فقط بـ OrangeFox، وتعود تلقائياً إلى `universal.img` المدمج إذا تجاوز الحجم ميزانية 62 ميجا (مثل منصة HyperOS الأصلية). يتطلب تعطيل التحقق من `vbmeta` مسبقاً.
+
 ### إصدارات OrangeFox (5 ملفات تعريف = 10 صور مع AVB)
 
 يدعم OrangeFox الآن 5 ملفات تعريف مثبّتة بالبصمات:

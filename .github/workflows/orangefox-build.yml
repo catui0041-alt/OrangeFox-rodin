@@ -55,17 +55,12 @@ on:
           - none
           - avrea-disk-ofox-200gb
       profiles:
-        description: Firmware profile(s) to build (Universal + HyperOS + AOSP 16 + AOSP 17 + Halcyon = 10 images with AVB)
+        description: Firmware profile to build (Universal .img + KernelFlasher repack ZIP only)
         required: true
-        default: all
+        default: universal
         type: choice
         options:
-          - all
           - universal
-          - hos
-          - aosp16
-          - aosp17
-          - halcyon
       sign_image:
         description: Add the unsigned AVB hash footer (stock NONE shape, no test key)
         required: true
@@ -174,7 +169,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache cpio curl device-tree-compiler flex \
-            g++-multilib gcc-multilib git gnupg gperf imagemagick \
+            g++-multilib gcc-aarch64-linux-gnu gcc-multilib git gnupg gperf imagemagick \
             lib32ncurses-dev lib32readline-dev lib32z1-dev libelf-dev \
             libncurses-dev libsdl1.2-dev libssl-dev \
             libxml2-utils lz4 openjdk-17-jdk-headless pngcrush \
@@ -614,6 +609,56 @@ jobs:
             done
           fi
 
+      - name: Build KernelFlasher ZIP
+        shell: bash
+        working-directory: ${{ env.FOX_TOP }}
+        run: |
+          set -euo pipefail
+          images_dir="out/target/product/rodin"
+          universal_img="${images_dir}/OrangeFox-rodin-Universal-AVB-DISABLED.img"
+          test -f "$universal_img"
+          test "$(stat -c %s "$universal_img")" -eq 67108864
+
+          # Run host unit tests for rodin_vbpatch before cross-compiling
+          ( cd "$GITHUB_WORKSPACE/device-tree" && python3 -m unittest tools.tests.test_vbpatch )
+
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          ak3_src="$work/AnyKernel3"
+          stage="$work/stage"
+          mkdir -p "$stage"
+
+          # Clone pinned osm0sis/AnyKernel3
+          git clone --filter=blob:none --no-checkout https://github.com/osm0sis/AnyKernel3.git "$ak3_src"
+          git -C "$ak3_src" checkout --detach 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+
+          cp -a "$ak3_src/META-INF" "$stage/"
+          cp -a "$ak3_src/tools" "$stage/"
+          cp -f "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/installer/anykernel.sh" "$stage/anykernel.sh"
+          chmod 755 "$stage/anykernel.sh"
+
+          # Cross-compile static aarch64 rodin_vbpatch
+          aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -Werror \
+            -o "$stage/tools/rodin_vbpatch" \
+            "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/rodin-vbpatch/rodin_vbpatch.c"
+          chmod 755 "$stage/tools/rodin_vbpatch"
+          file_out="$(file "$stage/tools/rodin_vbpatch")"
+          echo "$file_out"
+          echo "$file_out" | grep -q 'ARM aarch64'
+          echo "$file_out" | grep -q 'statically linked'
+
+          cp -f "$universal_img" "$stage/universal.img"
+
+          zip_name="OrangeFox-rodin-Universal-KernelFlasher.zip"
+          zip_path="${FOX_TOP}/${images_dir}/${zip_name}"
+          rm -f "$zip_path"
+          ( cd "$stage" && zip -r9 "$zip_path" META-INF tools anykernel.sh universal.img )
+          unzip -t "$zip_path" >/dev/null
+          ( cd "$images_dir" && sha256sum "$zip_name" > "${zip_name}.sha256" )
+          cat "${images_dir}/${zip_name}.sha256" >> "${images_dir}/RODIN-ORANGEFOX-SHA256SUMS.txt"
+          ( cd "$images_dir" && sha256sum --check --strict RODIN-ORANGEFOX-SHA256SUMS.txt )
+          ls -lh "$zip_path"
+
       - name: Collect the artifact
         shell: bash
         env:
@@ -625,6 +670,8 @@ jobs:
           set -euo pipefail
           install -d "$GITHUB_WORKSPACE/artifacts"
           cp -f "$FOX_TOP/out/target/product/rodin"/OrangeFox-rodin-*.img* \
+            "$GITHUB_WORKSPACE/artifacts/"
+          cp -f "$FOX_TOP/out/target/product/rodin"/OrangeFox-rodin-*.zip* \
             "$GITHUB_WORKSPACE/artifacts/"
           cp -f "$GITHUB_WORKSPACE/device-tree/tools/windows/rodin-flash-safety.bat" \
                 "$GITHUB_WORKSPACE/device-tree/tools/windows/rodin-flash-safety.ps1" \
@@ -672,9 +719,13 @@ jobs:
             echo "bootconfig and unsigned AVB hash footer copied from that profile's stock"
             echo "baseline; only the recovery fragment is new. Keep a matching stock"
             echo "vendor_boot rollback and agree one test first."
+            echo "Deliverables: Universal AVB-ENABLED/AVB-DISABLED .img (1,171 modules across"
+            echo "HyperOS/AOSP16/OSS16/AOSP17/OSS17/LineageOS 24/Halcyon) plus the AnyKernel3-style"
+            echo "OrangeFox-rodin-Universal-KernelFlasher.zip installer (repairs/injects OrangeFox"
+            echo "into your current vendor_boot while preserving your ROM/kernel platform modules,"
+            echo "DTB with usb-offload patched, bootconfig and cmdline, falling back to universal.img"
+            echo "if the combined ramdisk exceeds 62 MB). vbmeta verification must be disabled."
             echo "This is an unofficial OrangeFox build for the POCO X7 Pro / Redmi Turbo 4."
-            echo "Images are published as separate release assets, never as one bundled archive."
-            echo "Download only the single image matching your installed OS/region."
             echo "A pre-flash safety report is shown in OrangeFox (the rodinsafety action) and"
             echo "logged to /sdcard/Fox/logs/rodin-safety.log; run rodin-flash-safety.bat on"
             echo "Windows and drag the downloaded image or a recovery log folder onto it."
@@ -728,7 +779,10 @@ jobs:
           upload_url = release["upload_url"].split("{", 1)[0]
 
           files = []
-          for pattern in ("OrangeFox-rodin-*.img", "OrangeFox-rodin-*.img.sha256"):
+          for pattern in ("OrangeFox-rodin-*.img",
+                          "OrangeFox-rodin-*.img.sha256",
+                          "OrangeFox-rodin-*.zip",
+                          "OrangeFox-rodin-*.zip.sha256"):
               files.extend(sorted(artifacts.glob(pattern)))
           for name in ("RODIN-ORANGEFOX-SHA256SUMS.txt",
                        "RODIN-ORANGEFOX-OUTPUTS.tsv",
@@ -757,7 +811,7 @@ jobs:
               print(f"published {path.name} ({len(data)} bytes)")
           print(release["html_url"])
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write(f"### Release assets (no ZIP): {release['html_url']}\n\n")
+              summary.write(f"### Release assets: {release['html_url']}\n\n")
               for path in files:
                   summary.write(f"- {path.name}\n")
           PY
