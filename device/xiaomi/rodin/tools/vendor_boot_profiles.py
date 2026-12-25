@@ -377,6 +377,11 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
             if "aosp16" in prepared_sources
             else None
         )
+        halcyon_cpio = (
+            Path(prepared_sources["halcyon"]["platform_cpio_path"]).read_bytes()
+            if "halcyon" in prepared_sources
+            else None
+        )
         module_source_bytes = {
             ms_id: _materialize_module_source(
                 device_dir, manifest["module_sources"][ms_id], work, ms_id
@@ -397,6 +402,7 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
                 oss16_cpio=module_source_bytes["oss16"],
                 oss17_cpio=module_source_bytes["oss17"],
                 lineage24_cpio=module_source_bytes["lineage24"],
+                halcyon_cpio=halcyon_cpio,
             )
         except ValueError as exc:
             raise ProfileError(f"{profile_id}: universal platform build failed: {exc}") from exc

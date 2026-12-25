@@ -647,9 +647,9 @@ tags = {
     "aosp17": "AOSP17", "halcyon": "Halcyon",
 }
 assert p["universal"]["kind"] == "universal"
-assert p["universal"]["module_count"] == 946
+assert p["universal"]["module_count"] == 1171
 assert p["universal"]["file_tag"] == tags["universal"]
-assert p["universal"]["source_profiles"] == ["hos", "aosp16", "aosp17"]
+assert p["universal"]["source_profiles"] == ["hos", "aosp16", "aosp17", "halcyon"]
 assert p["universal"]["module_sources"] == ["oss16", "oss17", "lineage24"]
 assert p["universal"]["module_vermagic"] is None
 assert p["universal"]["avb_fingerprint"]

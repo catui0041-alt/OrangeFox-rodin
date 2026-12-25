@@ -75,8 +75,9 @@ HOS_RELEASE = "6.6.118-android15-8-gb0395fa07b32-4k"
 OSS16_RELEASE = "6.6.89-android15-8-g03fb7c87b0b5-4k"
 AOSP17_RELEASE = "6.6.143-android15-8-ge6c23f621ca6-4k"
 LINEAGE_RELEASE = "6.6.143-android15-8-ge73c6b29af13-4k"
+HALCYON_RELEASE = "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c"
 A17_XM_POWER_VERMAGIC = "6.6.162-android15-8-g824580839cbc-dirty-4k"
-RELEASES = (HOS_RELEASE, OSS16_RELEASE, AOSP17_RELEASE, LINEAGE_RELEASE)
+RELEASES = (HOS_RELEASE, OSS16_RELEASE, AOSP17_RELEASE, LINEAGE_RELEASE, HALCYON_RELEASE)
 VERMAGIC_RE = re.compile(rb"vermagic=([^\x00\n ]+)")
 MODULE_META_FILES = (
     "modules.alias",
@@ -473,17 +474,19 @@ def build_universal_platform_cpio(
     oss16_cpio: bytes | None = None,
     oss17_cpio: bytes | None = None,
     lineage24_cpio: bytes | None = None,
+    halcyon_cpio: bytes | None = None,
 ) -> tuple[bytes, dict[str, object]]:
     """Synthesize the deterministic universal multi-kernel platform CPIO."""
-    if oss16_cpio is None or oss17_cpio is None or lineage24_cpio is None:
+    if oss16_cpio is None or oss17_cpio is None or lineage24_cpio is None or halcyon_cpio is None:
         raise ValueError(
-            "universal platform requires oss16, oss17 and lineage24 module sources"
+            "universal platform requires oss16, oss17, lineage24 and halcyon module sources"
         )
     hos_files = _index_cpio(hos_cpio)
     aosp17_files = _index_cpio(aosp17_cpio)
     oss16_files = _index_cpio(oss16_cpio)
     oss17_files = _index_cpio(oss17_cpio)
     lineage24_files = _index_cpio(lineage24_cpio)
+    halcyon_files = _index_cpio(halcyon_cpio)
 
     panel_modules_source = "hos"
     if aosp16_cpio is not None:
@@ -511,6 +514,7 @@ def build_universal_platform_cpio(
     oss16_modules = _extract_modules(oss16_files, "oss16", 248)
     oss17_modules = _extract_modules(oss17_files, "oss17", 225)
     lineage24_modules = _extract_modules(lineage24_files, "lineage24", 225)
+    halcyon_modules = _extract_modules(halcyon_files, "halcyon", 225)
     _validate_module_vermagics(hos_modules, {HOS_RELEASE: 247}, "hos")
     _validate_module_vermagics(
         aosp17_modules,
@@ -521,6 +525,9 @@ def build_universal_platform_cpio(
     _validate_module_vermagics(oss17_modules, {AOSP17_RELEASE: 225}, "oss17")
     _validate_module_vermagics(
         lineage24_modules, {LINEAGE_RELEASE: 225}, "lineage24"
+    )
+    _validate_module_vermagics(
+        halcyon_modules, {HALCYON_RELEASE: 225}, "halcyon"
     )
 
     if not set(oss17_modules) <= set(aosp17_modules):
@@ -543,6 +550,7 @@ def build_universal_platform_cpio(
         (HOS_RELEASE, hos_files, "hos"),
         (AOSP17_RELEASE, aosp17_files, "aosp17"),
         (LINEAGE_RELEASE, lineage24_files, "lineage24"),
+        (HALCYON_RELEASE, halcyon_files, "halcyon"),
     ):
         for meta_name in MODULE_META_FILES:
             if f"lib/modules/{meta_name}" not in src_files:
@@ -653,17 +661,44 @@ def build_universal_platform_cpio(
         lineage_meta[meta_name] = payload
     _validate_metadata(lineage24_modules, lineage_meta, LINEAGE_RELEASE)
 
+    # Halcyon (kana-vane-hota) has no scp.ko and none of its touch modules
+    # carry the guarded SCP symbols, so its bytes are preserved verbatim.
+    if "scp.ko" in halcyon_modules:
+        raise ValueError(
+            "halcyon source unexpectedly contains scp.ko; review recovery guards"
+        )
+    for halcyon_guard_target, halcyon_guard_symbols in prm.MODULE_TARGETS.items():
+        if halcyon_guard_target not in halcyon_modules:
+            continue
+        offsets = prm.find_elf64_symbol_file_offsets(
+            halcyon_modules[halcyon_guard_target], set(halcyon_guard_symbols)
+        )
+        if offsets:
+            raise ValueError(
+                f"halcyon {halcyon_guard_target} contains guarded SCP symbol(s): "
+                f"{', '.join(sorted(offsets))}"
+            )
+    halcyon_meta: dict[str, bytes] = {}
+    for meta_name in MODULE_META_FILES:
+        payload = halcyon_files[f"lib/modules/{meta_name}"]
+        if meta_name == "modules.dep":
+            payload = rewrite_modules_dep_relative(payload)
+        halcyon_meta[meta_name] = payload
+    _validate_metadata(halcyon_modules, halcyon_meta, HALCYON_RELEASE)
+
     module_sets = {
         HOS_RELEASE: hos_modules,
         OSS16_RELEASE: oss16_guarded,
         AOSP17_RELEASE: shared_modules,
         LINEAGE_RELEASE: lineage24_modules,
+        HALCYON_RELEASE: halcyon_modules,
     }
     meta_sets = {
         HOS_RELEASE: hos_meta,
         OSS16_RELEASE: oss16_meta,
         AOSP17_RELEASE: shared_meta,
         LINEAGE_RELEASE: lineage_meta,
+        HALCYON_RELEASE: halcyon_meta,
     }
 
     out = bytearray()
@@ -728,6 +763,7 @@ def build_universal_platform_cpio(
         OSS16_RELEASE: 248,
         AOSP17_RELEASE: 226,
         LINEAGE_RELEASE: 225,
+        HALCYON_RELEASE: 225,
     }
     if counts != expected_counts:
         raise ValueError(f"universal module counts {counts} != {expected_counts}")
@@ -805,6 +841,13 @@ def main(argv: list[str] | None = None) -> int:
         metavar="CPIO",
         help="Uncompressed LineageOS 24.0 module-source CPIO (225 modules + metadata)",
     )
+    ap.add_argument(
+        "--halcyon",
+        dest="halcyon_cpio",
+        required=True,
+        metavar="CPIO",
+        help="Uncompressed Halcyon kana-vane-hota module-source CPIO (225 modules + metadata)",
+    )
     ap.add_argument("output_cpio", help="Output universal platform CPIO path")
     args = ap.parse_args(argv)
 
@@ -814,10 +857,11 @@ def main(argv: list[str] | None = None) -> int:
     oss16_bytes = Path(args.oss16_cpio).read_bytes()
     oss17_bytes = Path(args.oss17_cpio).read_bytes()
     lineage24_bytes = Path(args.lineage24_cpio).read_bytes()
+    halcyon_bytes = Path(args.halcyon_cpio).read_bytes()
     result, stats = build_universal_platform_cpio(
         hos_bytes, aosp17_bytes, aosp16_bytes,
         oss16_cpio=oss16_bytes, oss17_cpio=oss17_bytes,
-        lineage24_cpio=lineage24_bytes,
+        lineage24_cpio=lineage24_bytes, halcyon_cpio=halcyon_bytes,
     )
     Path(args.output_cpio).write_bytes(result)
     print(

@@ -454,7 +454,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
         image = self.images / "OrangeFox-rodin-Universal-AVB-DISABLED.img"
         self.assertTrue(image.is_file())
         verified = vbp.verify_image("universal", str(image), "DISABLED", strip_avb=True)
-        self.assertEqual(verified["module_count"], 946)
+        self.assertEqual(verified["module_count"], 1171)
         out = vbt.VendorBoot(str(image))
         self.assertEqual(out.size, 67108864)
         self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")
@@ -489,6 +489,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
         oss16_dir = "lib/modules/6.6.89-android15-8-g03fb7c87b0b5-4k/"
         a17_dir = "lib/modules/6.6.143-android15-8-ge6c23f621ca6-4k/"
         lineage_dir = "lib/modules/6.6.143-android15-8-ge73c6b29af13-4k/"
+        halcyon_dir = "lib/modules/6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c/"
         self.assertEqual(
             sum(1 for k in files if k.startswith(hos_dir) and k.endswith(".ko")), 247
         )
@@ -501,7 +502,10 @@ class OrangeFoxPackerTests(unittest.TestCase):
         self.assertEqual(
             sum(1 for k in files if k.startswith(lineage_dir) and k.endswith(".ko")), 225
         )
-        for release_dir in (hos_dir, oss16_dir, a17_dir, lineage_dir):
+        self.assertEqual(
+            sum(1 for k in files if k.startswith(halcyon_dir) and k.endswith(".ko")), 225
+        )
+        for release_dir in (hos_dir, oss16_dir, a17_dir, lineage_dir, halcyon_dir):
             self.assertNotIn(b"/lib/modules/", files[release_dir + "modules.dep"])
 
         def modules_of(profile: str) -> dict[str, bytes]:
