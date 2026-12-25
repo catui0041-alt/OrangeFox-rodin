@@ -108,13 +108,20 @@ class UsbMtpFallbackAndWeaverTimeoutTests(unittest.TestCase):
             "Weaver::Weaver() {\n"
             "    const std::string instance = \"weaver\";\n"
             "    AIBinder* binder = AServiceManager_waitForService(instance.c_str());\n"
+            "}\n"
+            "bool Weaver::GetConfig() {\n"
+            "\tif (mAidlDevice != nullptr) return true;\n"
+            "\tWeaverStatus status;\n"
+            "\treturn true;\n"
             "}\n",
             encoding="utf-8",
         )
         patcher.patch_weaver_timeout(self.root)
         first = weaver.read_text(encoding="utf-8")
         self.assertIn("#include <unistd.h>", first)
+        self.assertIn('access("/dev/p73", F_OK) == 0', first)
         self.assertIn("AServiceManager_checkService(instance.c_str())", first)
+        self.assertIn("if (mDevice == nullptr)", first)
         self.assertNotIn("AServiceManager_waitForService(", first)
         patcher.patch_weaver_timeout(self.root)
         self.assertEqual(weaver.read_text(encoding="utf-8"), first)

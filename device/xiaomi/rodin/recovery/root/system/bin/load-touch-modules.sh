@@ -32,6 +32,12 @@ INSMOD_BIN="${RODIN_INSMOD:-insmod}"
 SETPROP_BIN="${RODIN_SETPROP:-setprop}"
 GETPROP_BIN="${RODIN_GETPROP:-getprop}"
 LOGCAT_BIN="${RODIN_LOGCAT:-logcat}"
+LPTOOLS_BIN="${RODIN_LPTOOLS_BIN:-}"
+MAPPER_DIR="${RODIN_MAPPER_DIR:-/dev/block/mapper}"
+SUPER_DEV="${RODIN_SUPER_DEV:-/dev/block/by-name/super}"
+VENDOR_DLKM_DIR="${RODIN_VENDOR_DLKM_DIR:-/vendor_dlkm}"
+MOUNT_BIN="${RODIN_MOUNT_BIN:-mount}"
+UMOUNT_BIN="${RODIN_UMOUNT_BIN:-umount}"
 LATE_LOG="${RODIN_LATE_LOG:-/tmp/rodin-recovery-late.log}"
 TEE_WAIT_ATTEMPTS="${RODIN_TEE_WAIT_ATTEMPTS:-20}"
 TEE_WAIT_STEP="${RODIN_TEE_WAIT_STEP:-0.2}"
@@ -55,7 +61,7 @@ SIH_ACTIVATE_FILE="${RODIN_HAPTIC_ACTIVATE:-/sys/bus/i2c/drivers/sih_haptic_688X
 HAPTIC_WAIT_ATTEMPTS="${RODIN_HAPTIC_WAIT_ATTEMPTS:-20}"
 HAPTIC_WAIT_STEP="${RODIN_HAPTIC_WAIT_STEP:-0.1}"
 KVER="${RODIN_KVER:-$(uname -r)}"
-MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} /vendor_dlkm/lib/modules /lib/modules}"
+MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} ${VENDOR_DLKM_DIR}/lib/modules /lib/modules}"
 
 mkdir -p "$(dirname "${LOG}")" 2>/dev/null || true
 
@@ -185,9 +191,35 @@ load_module() {
 }
 
 MOUNTED_VENDOR_DLKM=0
+MAPPED_VENDOR_DLKM=""
+
+resolve_lptools() {
+    if [ -n "${LPTOOLS_BIN}" ]; then
+        if [ -x "${LPTOOLS_BIN}" ]; then
+            printf '%s\n' "${LPTOOLS_BIN}"
+            return 0
+        fi
+        if command -v "${LPTOOLS_BIN}" >/dev/null 2>&1; then
+            command -v "${LPTOOLS_BIN}"
+            return 0
+        fi
+        return 1
+    fi
+    for _cand in lptools lptools_static /system/bin/lptools /system/bin/lptools_static; do
+        if [ -x "${_cand}" ]; then
+            printf '%s\n' "${_cand}"
+            return 0
+        fi
+        if command -v "${_cand}" >/dev/null 2>&1; then
+            command -v "${_cand}"
+            return 0
+        fi
+    done
+    return 1
+}
 
 vendor_dlkm_has_kos() {
-    for _vk in /vendor_dlkm/lib/modules/*.ko; do
+    for _vk in "${VENDOR_DLKM_DIR}"/lib/modules/*.ko; do
         [ -f "${_vk}" ] && return 0
     done
     return 1
@@ -198,31 +230,59 @@ try_mount_vendor_dlkm_ro() {
     [ -z "${RODIN_MODULE_DIRS:-}" ] || return 1
     [ "${RODIN_ALLOW_DLKM_MOUNT:-1}" = "1" ] || return 1
     vendor_dlkm_has_kos && return 0
-    command -v mount >/dev/null 2>&1 || return 1
+    command -v "${MOUNT_BIN}" >/dev/null 2>&1 || return 1
     _dlkm_slot="$(get_prop ro.boot.slot_suffix)"
-    mkdir -p /vendor_dlkm 2>/dev/null || true
+    mkdir -p "${VENDOR_DLKM_DIR}" 2>/dev/null || true
     for _dlkm_dev in \
         "/dev/block/by-name/vendor_dlkm" \
-        "/dev/block/mapper/vendor_dlkm${_dlkm_slot}" \
-        "/dev/block/mapper/vendor_dlkm"
+        "${MAPPER_DIR}/vendor_dlkm${_dlkm_slot}" \
+        "${MAPPER_DIR}/vendor_dlkm"
     do
         [ -e "${_dlkm_dev}" ] || continue
         for _dlkm_fs in erofs ext4; do
-            if mount -t "${_dlkm_fs}" -o ro "${_dlkm_dev}" /vendor_dlkm >> "${LOG}" 2>&1; then
+            if "${MOUNT_BIN}" -t "${_dlkm_fs}" -o ro "${_dlkm_dev}" "${VENDOR_DLKM_DIR}" >> "${LOG}" 2>&1; then
                 MOUNTED_VENDOR_DLKM=1
-                log "mounted ${_dlkm_dev} (${_dlkm_fs}, ro) -> /vendor_dlkm for running-kernel modules"
+                log "mounted ${_dlkm_dev} (${_dlkm_fs}, ro) -> ${VENDOR_DLKM_DIR} for running-kernel modules"
                 return 0
             fi
         done
     done
+    _lptools="$(resolve_lptools || true)"
+    if [ -n "${_lptools}" ] && [ -e "${SUPER_DEV}" ]; then
+        for _part in "vendor_dlkm${_dlkm_slot}" "vendor_dlkm"; do
+            [ -n "${_part}" ] || continue
+            if [ "${_part}" = "vendor_dlkm" ] && [ -z "${_dlkm_slot}" ]; then
+                continue
+            fi
+            [ ! -e "${MAPPER_DIR}/${_part}" ] || continue
+            if "${_lptools}" map "${_part}" >> "${LOG}" 2>&1 && [ -e "${MAPPER_DIR}/${_part}" ]; then
+                for _dlkm_fs in erofs ext4; do
+                    if "${MOUNT_BIN}" -t "${_dlkm_fs}" -o ro "${MAPPER_DIR}/${_part}" "${VENDOR_DLKM_DIR}" >> "${LOG}" 2>&1; then
+                        MOUNTED_VENDOR_DLKM=1
+                        MAPPED_VENDOR_DLKM="${_part}"
+                        log "mapped and mounted ${_part} (${_dlkm_fs}, ro) -> ${VENDOR_DLKM_DIR} for running-kernel modules"
+                        return 0
+                    fi
+                done
+                "${_lptools}" unmap "${_part}" >> "${LOG}" 2>&1 || true
+            fi
+        done
+    fi
     log "warn: could not mount vendor_dlkm ro for running-kernel modules"
     return 1
 }
 
 cleanup_vendor_dlkm_ro() {
     if [ "${MOUNTED_VENDOR_DLKM}" = "1" ]; then
-        umount /vendor_dlkm >> "${LOG}" 2>&1 || log "warn: failed to unmount /vendor_dlkm"
+        "${UMOUNT_BIN}" "${VENDOR_DLKM_DIR}" >> "${LOG}" 2>&1 || log "warn: failed to unmount ${VENDOR_DLKM_DIR}"
         MOUNTED_VENDOR_DLKM=0
+    fi
+    if [ -n "${MAPPED_VENDOR_DLKM}" ]; then
+        _lptools="$(resolve_lptools || true)"
+        if [ -n "${_lptools}" ]; then
+            "${_lptools}" unmap "${MAPPED_VENDOR_DLKM}" >> "${LOG}" 2>&1 || log "warn: failed to unmap ${MAPPED_VENDOR_DLKM}"
+        fi
+        MAPPED_VENDOR_DLKM=""
     fi
 }
 

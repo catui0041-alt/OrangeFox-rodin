@@ -1247,21 +1247,23 @@ def patch_weaver_timeout(source_root: Path) -> None:
 
     On custom kernels whose module_layout differs from Android 15 GKI (such as
     Halcyon kana-vane-hota), prebuilt p73.ko/nxp_i2c.ko cannot load if missing
-    from vendor_dlkm, so rodin_weaver_nxp may not publish IWeaver/default.
-    AServiceManager_waitForService() then blocks forever on 'Trying decryption'.
+    from vendor_dlkm, so rodin_weaver_nxp may not publish IWeaver/default or may
+    block inside /dev/p73 open retries during IWeaver::getConfig(). Skip Weaver
+    when /dev/p73 is absent, bound the binder lookup to 5s, and guard null
+    mDevice in GetConfig().
     """
     path = source_root / "system/vold/Weaver1.cpp"
     text = path.read_text()
 
     marker = "rodin: bounded wait for IWeaver/default"
+    if "#include <unistd.h>" not in text:
+        text = replace_once(
+            text,
+            "#include <android/binder_manager.h>\n",
+            "#include <android/binder_manager.h>\n#include <unistd.h>\n",
+            "Weaver1.cpp unistd include",
+        )
     if marker not in text:
-        if "#include <unistd.h>" not in text:
-            text = replace_once(
-                text,
-                "#include <android/binder_manager.h>\n",
-                "#include <android/binder_manager.h>\n#include <unistd.h>\n",
-                "Weaver1.cpp unistd include",
-            )
         old = (
             "    AIBinder* binder = AServiceManager_waitForService(instance.c_str());\n"
         )
@@ -1269,15 +1271,49 @@ def patch_weaver_timeout(source_root: Path) -> None:
             "    // rodin: bounded wait for IWeaver/default (5s) so missing p73/nxp_i2c\n"
             "    // fails cleanly instead of hanging forever on 'Trying decryption'.\n"
             "    AIBinder* binder = nullptr;\n"
+            "    if (access(\"/dev/p73\", F_OK) == 0) {\n"
+            "        for (int attempt = 0; attempt < 50; ++attempt) {\n"
+            "            binder = AServiceManager_checkService(instance.c_str());\n"
+            "            if (binder != nullptr) break;\n"
+            "            usleep(100000);\n"
+            "        }\n"
+            "    }\n"
+        )
+        text = replace_once(text, old, new, "Weaver1.cpp bounded service wait")
+    elif 'access("/dev/p73", F_OK) == 0' not in text:
+        old_loop = (
+            "    AIBinder* binder = nullptr;\n"
             "    for (int attempt = 0; attempt < 50; ++attempt) {\n"
             "        binder = AServiceManager_checkService(instance.c_str());\n"
             "        if (binder != nullptr) break;\n"
             "        usleep(100000);\n"
             "    }\n"
         )
-        text = replace_once(text, old, new, "Weaver1.cpp bounded service wait")
+        new_loop = (
+            "    AIBinder* binder = nullptr;\n"
+            "    if (access(\"/dev/p73\", F_OK) == 0) {\n"
+            "        for (int attempt = 0; attempt < 50; ++attempt) {\n"
+            "            binder = AServiceManager_checkService(instance.c_str());\n"
+            "            if (binder != nullptr) break;\n"
+            "            usleep(100000);\n"
+            "        }\n"
+            "    }\n"
+        )
+        text = replace_once(text, old_loop, new_loop, "Weaver1.cpp /dev/p73 guard")
+
+    if "if (mDevice == nullptr)\n\t\treturn false;" not in text:
+        old_cfg = "\tWeaverStatus status;\n"
+        new_cfg = (
+            "\tif (mDevice == nullptr)\n"
+            "\t\treturn false;\n"
+            "\n"
+            "\tWeaverStatus status;\n"
+        )
+        text = replace_once(text, old_cfg, new_cfg, "Weaver1.cpp GetConfig null guard")
 
     require(marker in text, "Weaver1.cpp missing bounded wait marker after patch")
+    require('access("/dev/p73", F_OK) == 0' in text, "Weaver1.cpp missing /dev/p73 guard")
+    require("if (mDevice == nullptr)" in text, "Weaver1.cpp missing mDevice null guard")
     require("AServiceManager_waitForService(" not in text, "Weaver1.cpp still calls unbounded waitForService")
     path.write_text(text)
 

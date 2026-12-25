@@ -1124,5 +1124,88 @@ class DependencyTests(unittest.TestCase):
         validate.elf_symbols.cache_clear()
 
 
+class VendorDlkmLptoolsTests(unittest.TestCase):
+    def test_load_maps_mounts_unmounts_and_unmaps_vendor_dlkm_via_lptools(self):
+        script = Path(__file__).resolve().parents[2] / "device/xiaomi/rodin/recovery/root/system/bin/load-touch-modules.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            trace = root / "trace.log"
+            mapper = root / "mapper"
+            mapper.mkdir()
+            super_dev = root / "super"
+            super_dev.write_bytes(b"")
+            dlkm_dir = root / "vendor_dlkm"
+            dlkm_dir.mkdir()
+            diag = root / "diag.log"
+            proc_mods = root / "modules"
+            proc_mods.write_text("", encoding="utf-8")
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+
+            def make_tool(name: str, body: str) -> Path:
+                p = fake_bin / name
+                p.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+                p.chmod(0o755)
+                return p
+
+            lptools = make_tool(
+                "lptools",
+                f'echo "lptools $*" >> "{trace}"\n'
+                f'if [ "$1" = "map" ]; then\n'
+                f'    : > "{mapper}/$2"\n'
+                f'elif [ "$1" = "unmap" ]; then\n'
+                f'    rm -f "{mapper}/$2"\n'
+                f'fi\n'
+                f'exit 0\n',
+            )
+            mount = make_tool(
+                "mount",
+                f'echo "mount $*" >> "{trace}"\n'
+                f'exit 0\n',
+            )
+            umount = make_tool(
+                "umount",
+                f'echo "umount $*" >> "{trace}"\n'
+                f'exit 0\n',
+            )
+            getprop = make_tool(
+                "getprop",
+                'if [ "$1" = "ro.boot.slot_suffix" ]; then echo "_b"; fi\n'
+                'exit 0\n',
+            )
+            setprop = make_tool("setprop", "exit 0\n")
+            insmod = make_tool("insmod", "exit 0\n")
+
+            env = os.environ.copy()
+            env.pop("RODIN_MODULE_DIRS", None)
+            env.update({
+                "RODIN_ALLOW_DLKM_MOUNT": "1",
+                "RODIN_LPTOOLS_BIN": str(lptools),
+                "RODIN_MAPPER_DIR": str(mapper),
+                "RODIN_SUPER_DEV": str(super_dev),
+                "RODIN_VENDOR_DLKM_DIR": str(dlkm_dir),
+                "RODIN_MOUNT_BIN": str(mount),
+                "RODIN_UMOUNT_BIN": str(umount),
+                "RODIN_GETPROP": str(getprop),
+                "RODIN_SETPROP": str(setprop),
+                "RODIN_INSMOD": str(insmod),
+                "RODIN_MODULE_LOG": str(diag),
+                "RODIN_PROC_MODULES": str(proc_mods),
+                "RODIN_KVER": "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c",
+            })
+            result = subprocess.run(["sh", str(script), "load"], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = trace.read_text(encoding="utf-8").splitlines()
+            expected = [
+                "lptools map vendor_dlkm_b",
+                f"mount -t erofs -o ro {mapper}/vendor_dlkm_b {dlkm_dir}",
+                f"umount {dlkm_dir}",
+                "lptools unmap vendor_dlkm_b",
+            ]
+            self.assertEqual(lines, expected)
+            self.assertFalse((mapper / "vendor_dlkm_b").exists())
+            self.assertIn("mapped and mounted vendor_dlkm_b (erofs, ro)", diag.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
