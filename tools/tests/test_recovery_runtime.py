@@ -361,6 +361,65 @@ class SafetyTests(unittest.TestCase):
             self.assertIn("miss xiaomi_touch_rodin", log_text)
             self.assertIn("vendor.rodin.modules.ready=1", props.read_text())
 
+    def test_module_loader_accepts_older_gki_kmi_and_prefers_exact_match(self):
+        loader = TOOLS.parent / "recovery/root/system/bin/load-touch-modules.sh"
+        older_gki = "6.6.89-android15-8-g8e4be6b47e40-ab14134548-4k"
+        newer_gki = "6.6.143-android15-8-ge6c23f621ca6-4k"
+        running_yuki = "6.6.144-android15-8-g705f673c134b-Yuki-4k"
+        import shutil
+        sh_bin = shutil.which("sh") or "/bin/sh"
+        with tempfile.TemporaryDirectory() as work:
+            work_path = Path(work)
+            dir_old = work_path / "old-gki"
+            dir_exact = work_path / "exact-gki"
+            dir_old.mkdir()
+            dir_exact.mkdir()
+            old_payload = b"old-ko\0vermagic=" + older_gki.encode() + b" SMP preempt mod_unload\n"
+            new_payload = b"new-ko\0vermagic=" + newer_gki.encode() + b" SMP preempt mod_unload\n"
+            exact_payload = b"exact-ko\0vermagic=" + running_yuki.encode() + b" SMP preempt mod_unload\n"
+            # dir_old has older GKI for scp, exact-like absent; dir_exact has exact for nxp_i2c.
+            (dir_old / "scp.ko").write_bytes(old_payload)
+            (dir_old / "nxp_i2c.ko").write_bytes(old_payload)
+            (dir_exact / "nxp_i2c.ko").write_bytes(exact_payload)
+            (dir_old / "goodix_core_rodin.ko").write_bytes(new_payload)
+            proc_mods = work_path / "proc_modules"
+            proc_mods.write_text("")
+            recorded = work_path / "insmod.calls"
+            fake_insmod = work_path / "fake_insmod.sh"
+            fake_insmod.write_text(f"#!{sh_bin}\necho \"$1\" >> \"{recorded}\"\n")
+            fake_insmod.chmod(0o755)
+            fake_setprop = work_path / "fake_setprop.sh"
+            fake_setprop.write_text(f"#!{sh_bin}\ntrue\n")
+            fake_setprop.chmod(0o755)
+            log = work_path / "diag.log"
+            # 1) On 6.6.144-android15-8-Yuki: scp loads from 6.6.89 fallback; nxp_i2c prefers exact match.
+            env = {
+                **os.environ,
+                "RODIN_MODULE_LOG": str(log),
+                "RODIN_PROC_MODULES": str(proc_mods),
+                "RODIN_MODULE_DIRS": f"{dir_old} {dir_exact}",
+                "RODIN_INSMOD": str(fake_insmod),
+                "RODIN_SETPROP": str(fake_setprop),
+                "RODIN_KVER": running_yuki,
+            }
+            res = subprocess.run(["sh", str(loader), "load"], capture_output=True, text=True, env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            calls = [Path(line) for line in recorded.read_text().splitlines()]
+            self.assertIn(dir_old / "scp.ko", calls)
+            self.assertIn(dir_exact / "nxp_i2c.ko", calls)
+            self.assertNotIn(dir_old / "nxp_i2c.ko", calls)
+            self.assertIn("compat scp:", log.read_text())
+
+            # 2) On older 6.6.89-android15-8: newer 6.6.143 goodix_core_rodin must be skipped.
+            recorded.write_text("")
+            log.write_text("")
+            env["RODIN_KVER"] = older_gki
+            res = subprocess.run(["sh", str(loader), "load"], capture_output=True, text=True, env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            calls2 = [Path(line) for line in recorded.read_text().splitlines()]
+            self.assertNotIn(dir_old / "goodix_core_rodin.ko", calls2)
+            self.assertIn("skip goodix_core_rodin: vermagic", log.read_text())
+
     def test_mitee_rc_mounts_persist_ro_and_stages_services_after_tee_supplicant(self):
         mitee = (TOOLS.parent / "recovery/root/init.recovery.mitee.rc").read_text()
         mt_rc = (TOOLS.parent / "recovery/root/init.recovery.mt6899.rc").read_text()

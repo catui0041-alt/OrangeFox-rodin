@@ -18,11 +18,11 @@
 #   late           — delayed, size-bounded recovery diagnostic snapshot.
 #
 # Kernel compatibility:
-#   Only loads a .ko whose embedded vermagic release exactly matches
-#   uname -r. Searches /lib/modules/<uname -r>, mounted
-#   /vendor_dlkm/lib/modules and flat /lib/modules in that order; stale or
-#   release-mismatched copies are logged and skipped instead of being
-#   force-loaded into a custom kernel.
+#   Searches /lib/modules/<uname -r>, mounted /vendor_dlkm/lib/modules and flat
+#   /lib/modules in that order. Exact vermagic match wins first; otherwise an
+#   older module sharing the Android 15 GKI KMI contract (-android15-8-, same
+#   major.minor, patch <= running patch) is accepted. Non-GKI custom kernels
+#   still require an exact match; mismatched copies are logged and skipped.
 
 MODE="${1:-load}"
 LOG="${RODIN_MODULE_LOG:-/tmp/rodin-recovery-diag.log}"
@@ -117,8 +117,26 @@ module_vermagic() {
     printf '%s' "${_mod_vm_line#vermagic=}"
 }
 
+is_gki_kmi_compatible() {
+    _gki_mod="$1"
+    _gki_run="$2"
+    case "${_gki_mod}" in *-android15-8-*) ;; *) return 1 ;; esac
+    case "${_gki_run}" in *-android15-8-*) ;; *) return 1 ;; esac
+    _gki_mv="${_gki_mod%%-*}"
+    _gki_rv="${_gki_run%%-*}"
+    _gki_mm="${_gki_mv%.*}"
+    _gki_rm="${_gki_rv%.*}"
+    [ "${_gki_mm}" = "${_gki_rm}" ] || return 1
+    _gki_mp="${_gki_mv##*.}"
+    _gki_rp="${_gki_rv##*.}"
+    case "${_gki_mp}" in ''|*[!0-9]*) return 1 ;; esac
+    case "${_gki_rp}" in ''|*[!0-9]*) return 1 ;; esac
+    [ "${_gki_mp}" -le "${_gki_rp}" ]
+}
+
 find_module_file() {
     base="$1"
+    # Pass 1: prefer exact vermagic == uname -r across all search dirs.
     for dir in ${MODULE_DIRS}; do
         _mod_candidate="${dir}/${base}.ko"
         [ -f "${_mod_candidate}" ] || continue
@@ -127,7 +145,20 @@ find_module_file() {
             printf '%s\n' "${_mod_candidate}"
             return 0
         fi
-        log "skip ${base}: vermagic '${_mod_vermagic:-missing}' != kernel '${KVER}' (${_mod_candidate})"
+        if ! is_gki_kmi_compatible "${_mod_vermagic}" "${KVER}"; then
+            log "skip ${base}: vermagic '${_mod_vermagic:-missing}' != kernel '${KVER}' (${_mod_candidate})"
+        fi
+    done
+    # Pass 2: allow older Android 15 GKI KMI (-android15-8-) fallback.
+    for dir in ${MODULE_DIRS}; do
+        _mod_candidate="${dir}/${base}.ko"
+        [ -f "${_mod_candidate}" ] || continue
+        _mod_vermagic="$(module_vermagic "${_mod_candidate}")"
+        if is_gki_kmi_compatible "${_mod_vermagic}" "${KVER}"; then
+            log "compat ${base}: vermagic '${_mod_vermagic}' -> kernel '${KVER}' (${_mod_candidate})"
+            printf '%s\n' "${_mod_candidate}"
+            return 0
+        fi
     done
     return 1
 }

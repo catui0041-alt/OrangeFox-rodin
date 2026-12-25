@@ -36,7 +36,8 @@ class FirstStageModuleFallbackPatchTests(unittest.TestCase):
             "// synthetic OrangeFox first_stage_init.cpp excerpt\n"
             "while ((entry = readdir(base_dir.get()))) {\n"
             + UPSTREAM_FIRST_STAGE_LOOP
-            + "    }\n",
+            + "    }\n"
+            "    std::sort(module_dirs.begin(), module_dirs.end());\n",
             encoding="utf-8",
         )
 
@@ -48,8 +49,13 @@ class FirstStageModuleFallbackPatchTests(unittest.TestCase):
         self.assertIn(
             "if (next == '.' || (next >= '0' && next <= '9')) {", first
         )
+        self.assertIn('strstr(uts.release, "-android15-8-") != nullptr', first)
+        self.assertIn("dir_patch >= 0 && dir_patch <= run_patch", first)
+        self.assertIn("Accepting GKI KMI fallback dir", first)
         self.assertIn("Skipping release-specific kernel module dir", first)
         self.assertIn("rodin: a full release name such as 6.6.118-android15-8", first)
+        self.assertIn("rodin: prefer the highest compatible patchlevel", first)
+        self.assertIn("if (ap != bp) return ap > bp;", first)
 
         # The patch is idempotent when the workflow tree is patched twice.
         patcher.patch_first_stage_modules(self.root)

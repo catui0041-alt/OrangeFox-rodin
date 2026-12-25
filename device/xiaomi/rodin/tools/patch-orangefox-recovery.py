@@ -64,7 +64,7 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
 
 
 def patch_first_stage_modules(source_root: Path) -> None:
-    """Never use a full release module directory as a major.minor fallback."""
+    """Use exact match first, else smart GKI KMI closest-patchlevel fallback."""
     path = source_root / "system/core/init/first_stage_init.cpp"
     text = path.read_text()
 
@@ -85,20 +85,48 @@ def patch_first_stage_modules(source_root: Path) -> None:
             "            continue;\n"
             "        }\n"
             "        // rodin: a full release name such as 6.6.118-android15-8-...-4k is only\n"
-            "        // valid for the exact uname -r handled above. Never use it as a\n"
-            "        // major.minor fallback for a different kernel build: some custom kernels\n"
-            "        // accept mismatched MODVERSIONS and then panic later in boot.\n"
+            "        // safe as a fallback when both the running kernel and directory share\n"
+            "        // the Android 15 GKI KMI contract (-android15-8-) and dir_patch <= run_patch.\n"
+            "        // Non-GKI custom kernels still strictly require an exact uname -r match.\n"
             "        const char next = entry->d_name[version_end];\n"
             "        if (next == '.' || (next >= '0' && next <= '9')) {\n"
-            '            LOG(INFO) << "Skipping release-specific kernel module dir " << entry->d_name\n'
+            "            int run_maj = 0, run_min = 0, run_patch = -1;\n"
+            "            int dir_patch = -1;\n"
+            '            bool gki_compat = strstr(uts.release, "-android15-8-") != nullptr &&\n'
+            '                              strstr(entry->d_name, "-android15-8-") != nullptr &&\n'
+            '                              sscanf(uts.release, "%d.%d.%d", &run_maj, &run_min, &run_patch) == 3 &&\n'
+            '                              sscanf(entry->d_name, "%d.%d.%d", &dir_major, &dir_minor, &dir_patch) == 3 &&\n'
+            "                              dir_patch >= 0 && dir_patch <= run_patch;\n"
+            "            if (!gki_compat) {\n"
+            '                LOG(INFO) << "Skipping release-specific kernel module dir " << entry->d_name\n'
+            '                          << " for kernel " << uts.release;\n'
+            "                continue;\n"
+            "            }\n"
+            '            LOG(INFO) << "Accepting GKI KMI fallback dir " << entry->d_name\n'
             '                      << " for kernel " << uts.release;\n'
-            "            continue;\n"
             "        }\n"
             "        module_dirs.emplace_back(entry->d_name);\n"
         )
         text = replace_once(text, old, new, "first_stage_init.cpp module dir fallback")
 
+    sort_marker = "rodin: prefer the highest compatible patchlevel"
+    if sort_marker not in text:
+        old_sort = "    std::sort(module_dirs.begin(), module_dirs.end());\n"
+        new_sort = (
+            "    // rodin: prefer the highest compatible patchlevel first (e.g. 6.6.143 -> 6.6.118 -> 6.6.89).\n"
+            "    std::sort(module_dirs.begin(), module_dirs.end(),\n"
+            "              [](const std::string& a, const std::string& b) {\n"
+            "                  int am = 0, an = 0, ap = -1, bm = 0, bn = 0, bp = -1;\n"
+            '                  sscanf(a.c_str(), "%d.%d.%d", &am, &an, &ap);\n'
+            '                  sscanf(b.c_str(), "%d.%d.%d", &bm, &bn, &bp);\n'
+            "                  if (ap != bp) return ap > bp;\n"
+            "                  return a < b;\n"
+            "              });\n"
+        )
+        text = replace_once(text, old_sort, new_sort, "first_stage_init.cpp module dir sort")
+
     require(marker in text, "first_stage_init.cpp missing release-dir fallback guard after patch")
+    require(sort_marker in text, "first_stage_init.cpp missing patchlevel sort comparator after patch")
     require(
         'sscanf(entry->d_name, "%d.%d%n"' in text,
         "first_stage_init.cpp fallback guard was not applied correctly",
