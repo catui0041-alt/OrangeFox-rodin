@@ -299,15 +299,11 @@ has_exact_module_or_loaded() {
 case "${MODE}" in
     load)
         log "=== start kernel=${KVER} ==="
-        # On custom non-GKI kernels (e.g. Halcyon kana-vane-hota whose
-        # module_layout CRC differs from Android 15 GKI), the prebuilt
-        # nxp_i2c.ko/p73.ko cannot load; temporarily mount the ROM's own
-        # /vendor_dlkm read-only to load exact-kernel copies, then unmount it.
-        if ! has_exact_module_or_loaded nxp_i2c || ! has_exact_module_or_loaded p73; then
-            try_mount_vendor_dlkm_ro || true
-        fi
         # SCP first: the touch drivers depend on SCP symbols/state and the
         # reference recovery load list orders scp.ko before touch modules.
+        # Keep this before mounting /vendor_dlkm: on custom kernels (e.g.
+        # Halcyon 6.6.143-kana-vane-hota) insmod'ing /vendor_dlkm/lib/modules/scp.ko
+        # panics inside scp_region_info_init() during recovery boot.
         load_module scp || true
         # Core touch framework, then probe both supported rodin display touch
         # controllers (Goodix & FocalTech). The absent panel's driver exits
@@ -315,6 +311,15 @@ case "${MODE}" in
         load_module xiaomi_touch_rodin || true
         load_module goodix_core_rodin || true
         load_module focaltech_touch_rodin || true
+
+        # On custom non-GKI kernels (e.g. Halcyon kana-vane-hota whose
+        # module_layout CRC differs from Android 15 GKI), the prebuilt
+        # nxp_i2c.ko/p73.ko cannot load; temporarily mount the ROM's own
+        # /vendor_dlkm read-only to load ONLY exact-kernel SE/Weaver copies,
+        # then unmount and unmap it.
+        if ! has_exact_module_or_loaded nxp_i2c || ! has_exact_module_or_loaded p73; then
+            try_mount_vendor_dlkm_ro || true
+        fi
 
         # Secure Element / Weaver kernel drivers (nxp_i2c must precede p73).
         load_module nxp_i2c || true
