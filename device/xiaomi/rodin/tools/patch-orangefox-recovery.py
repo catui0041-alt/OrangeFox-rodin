@@ -1200,6 +1200,88 @@ def patch_safety_ui(source_root: Path) -> None:
     install_xml.write_text(text)
 
 
+def patch_usb_mtp_adb_fallback(source_root: Path) -> None:
+    """Keep ADB alive when OrangeFox requests sys.usb.config=mtp,adb.
+
+    fox_16.0's etc/init.rc has no ffs.mtp setup or mtp,adb trigger, yet
+    TWPartitionManager::Enable_MTP() sets sys.usb.config=none (stopping adbd
+    and clearing UDC) followed by sys.usb.config=mtp,adb. Without a trigger,
+    ADB dies permanently right after decryption on rodin.
+    """
+    path = source_root / "bootable/recovery/etc/init.rc"
+    text = path.read_text()
+
+    marker = "rodin: fallback mtp,adb to ffs.adb"
+    if marker not in text:
+        old = (
+            "on property:sys.usb.config=adb && property:sys.usb.ffs.ready=1 && property:sys.usb.configfs=1\n"
+            "    write /config/usb_gadget/g1/idProduct 0x${ro.recovery.usb.adb.pid}\n"
+            '    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"\n'
+            "    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1\n"
+            "    write /config/usb_gadget/g1/UDC ${sys.usb.controller}\n"
+            "    setprop sys.usb.state ${sys.usb.config}\n"
+        )
+        new = old + (
+            "\n"
+            "# rodin: fallback mtp,adb to ffs.adb so Enable_MTP() never leaves adbd stopped\n"
+            "# and UDC unbound (fox_16.0 recovery has no ffs.mtp function or trigger).\n"
+            "on property:sys.usb.config=mtp,adb\n"
+            "    start adbd\n"
+            "\n"
+            "on property:sys.usb.config=mtp,adb && property:sys.usb.ffs.ready=1 && property:sys.usb.configfs=1\n"
+            "    write /config/usb_gadget/g1/idProduct 0x${ro.recovery.usb.adb.pid}\n"
+            '    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"\n'
+            "    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1\n"
+            "    write /config/usb_gadget/g1/UDC ${sys.usb.controller}\n"
+            "    setprop sys.usb.state adb\n"
+        )
+        text = replace_once(text, old, new, "etc/init.rc mtp,adb fallback trigger")
+
+    require(marker in text, "etc/init.rc missing mtp,adb fallback marker after patch")
+    require("on property:sys.usb.config=mtp,adb\n" in text, "etc/init.rc missing mtp,adb start adbd")
+    path.write_text(text)
+
+
+def patch_weaver_timeout(source_root: Path) -> None:
+    """Bound Weaver AIDL service lookup so decryption never hangs forever.
+
+    On custom kernels whose module_layout differs from Android 15 GKI (such as
+    Halcyon kana-vane-hota), prebuilt p73.ko/nxp_i2c.ko cannot load if missing
+    from vendor_dlkm, so rodin_weaver_nxp may not publish IWeaver/default.
+    AServiceManager_waitForService() then blocks forever on 'Trying decryption'.
+    """
+    path = source_root / "system/vold/Weaver1.cpp"
+    text = path.read_text()
+
+    marker = "rodin: bounded wait for IWeaver/default"
+    if marker not in text:
+        if "#include <unistd.h>" not in text:
+            text = replace_once(
+                text,
+                "#include <android/binder_manager.h>\n",
+                "#include <android/binder_manager.h>\n#include <unistd.h>\n",
+                "Weaver1.cpp unistd include",
+            )
+        old = (
+            "    AIBinder* binder = AServiceManager_waitForService(instance.c_str());\n"
+        )
+        new = (
+            "    // rodin: bounded wait for IWeaver/default (5s) so missing p73/nxp_i2c\n"
+            "    // fails cleanly instead of hanging forever on 'Trying decryption'.\n"
+            "    AIBinder* binder = nullptr;\n"
+            "    for (int attempt = 0; attempt < 50; ++attempt) {\n"
+            "        binder = AServiceManager_checkService(instance.c_str());\n"
+            "        if (binder != nullptr) break;\n"
+            "        usleep(100000);\n"
+            "    }\n"
+        )
+        text = replace_once(text, old, new, "Weaver1.cpp bounded service wait")
+
+    require(marker in text, "Weaver1.cpp missing bounded wait marker after patch")
+    require("AServiceManager_waitForService(" not in text, "Weaver1.cpp still calls unbounded waitForService")
+    path.write_text(text)
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: patch-orangefox-recovery.py <OrangeFox source root>", file=sys.stderr)
@@ -1214,6 +1296,8 @@ def main() -> int:
         patch_events(root)
         patch_pages(root)
         patch_twrp_functions(root)
+        patch_usb_mtp_adb_fallback(root)
+        patch_weaver_timeout(root)
         patch_safety_ui(root)
         install_branding(root)
         install_arabic_language(root)

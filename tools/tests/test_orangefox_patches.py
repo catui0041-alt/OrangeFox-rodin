@@ -71,5 +71,54 @@ class FirstStageModuleFallbackPatchTests(unittest.TestCase):
             patcher.patch_first_stage_modules(self.root)
 
 
+class UsbMtpFallbackAndWeaverTimeoutTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="rodin-usb-weaver-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_usb_mtp_adb_fallback_patch_is_idempotent(self) -> None:
+        init_rc = self.root / "bootable/recovery/etc/init.rc"
+        init_rc.parent.mkdir(parents=True)
+        init_rc.write_text(
+            "on property:sys.usb.config=adb && property:sys.usb.ffs.ready=1 && property:sys.usb.configfs=1\n"
+            "    write /config/usb_gadget/g1/idProduct 0x${ro.recovery.usb.adb.pid}\n"
+            '    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"\n'
+            "    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1\n"
+            "    write /config/usb_gadget/g1/UDC ${sys.usb.controller}\n"
+            "    setprop sys.usb.state ${sys.usb.config}\n",
+            encoding="utf-8",
+        )
+        patcher.patch_usb_mtp_adb_fallback(self.root)
+        first = init_rc.read_text(encoding="utf-8")
+        self.assertIn("on property:sys.usb.config=mtp,adb\n    start adbd\n", first)
+        self.assertIn(
+            "on property:sys.usb.config=mtp,adb && property:sys.usb.ffs.ready=1 && property:sys.usb.configfs=1\n",
+            first,
+        )
+        self.assertIn("setprop sys.usb.state adb\n", first)
+        patcher.patch_usb_mtp_adb_fallback(self.root)
+        self.assertEqual(init_rc.read_text(encoding="utf-8"), first)
+
+    def test_weaver_timeout_patch_replaces_infinite_wait_idempotently(self) -> None:
+        weaver = self.root / "system/vold/Weaver1.cpp"
+        weaver.parent.mkdir(parents=True)
+        weaver.write_text(
+            "#include <android/binder_manager.h>\n"
+            "Weaver::Weaver() {\n"
+            "    const std::string instance = \"weaver\";\n"
+            "    AIBinder* binder = AServiceManager_waitForService(instance.c_str());\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        patcher.patch_weaver_timeout(self.root)
+        first = weaver.read_text(encoding="utf-8")
+        self.assertIn("#include <unistd.h>", first)
+        self.assertIn("AServiceManager_checkService(instance.c_str())", first)
+        self.assertNotIn("AServiceManager_waitForService(", first)
+        patcher.patch_weaver_timeout(self.root)
+        self.assertEqual(weaver.read_text(encoding="utf-8"), first)
+
+
 if __name__ == "__main__":
     unittest.main()

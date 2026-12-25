@@ -184,9 +184,68 @@ load_module() {
     fi
 }
 
+MOUNTED_VENDOR_DLKM=0
+
+vendor_dlkm_has_kos() {
+    for _vk in /vendor_dlkm/lib/modules/*.ko; do
+        [ -f "${_vk}" ] && return 0
+    done
+    return 1
+}
+
+try_mount_vendor_dlkm_ro() {
+    # Skip automatic mounting when tests override MODULE_DIRS or when disabled.
+    [ -z "${RODIN_MODULE_DIRS:-}" ] || return 1
+    [ "${RODIN_ALLOW_DLKM_MOUNT:-1}" = "1" ] || return 1
+    vendor_dlkm_has_kos && return 0
+    command -v mount >/dev/null 2>&1 || return 1
+    _dlkm_slot="$(get_prop ro.boot.slot_suffix)"
+    mkdir -p /vendor_dlkm 2>/dev/null || true
+    for _dlkm_dev in \
+        "/dev/block/by-name/vendor_dlkm" \
+        "/dev/block/mapper/vendor_dlkm${_dlkm_slot}" \
+        "/dev/block/mapper/vendor_dlkm"
+    do
+        [ -e "${_dlkm_dev}" ] || continue
+        for _dlkm_fs in erofs ext4; do
+            if mount -t "${_dlkm_fs}" -o ro "${_dlkm_dev}" /vendor_dlkm >> "${LOG}" 2>&1; then
+                MOUNTED_VENDOR_DLKM=1
+                log "mounted ${_dlkm_dev} (${_dlkm_fs}, ro) -> /vendor_dlkm for running-kernel modules"
+                return 0
+            fi
+        done
+    done
+    log "warn: could not mount vendor_dlkm ro for running-kernel modules"
+    return 1
+}
+
+cleanup_vendor_dlkm_ro() {
+    if [ "${MOUNTED_VENDOR_DLKM}" = "1" ]; then
+        umount /vendor_dlkm >> "${LOG}" 2>&1 || log "warn: failed to unmount /vendor_dlkm"
+        MOUNTED_VENDOR_DLKM=0
+    fi
+}
+
+has_exact_module_or_loaded() {
+    is_loaded "$1" && return 0
+    for _hd in ${MODULE_DIRS}; do
+        _hc="${_hd}/$1.ko"
+        [ -f "${_hc}" ] || continue
+        [ "$(module_vermagic "${_hc}")" = "${KVER}" ] && return 0
+    done
+    return 1
+}
+
 case "${MODE}" in
     load)
         log "=== start kernel=${KVER} ==="
+        # On custom non-GKI kernels (e.g. Halcyon kana-vane-hota whose
+        # module_layout CRC differs from Android 15 GKI), the prebuilt
+        # nxp_i2c.ko/p73.ko cannot load; temporarily mount the ROM's own
+        # /vendor_dlkm read-only to load exact-kernel copies, then unmount it.
+        if ! has_exact_module_or_loaded nxp_i2c || ! has_exact_module_or_loaded p73; then
+            try_mount_vendor_dlkm_ro || true
+        fi
         # SCP first: the touch drivers depend on SCP symbols/state and the
         # reference recovery load list orders scp.ko before touch modules.
         load_module scp || true
@@ -201,6 +260,7 @@ case "${MODE}" in
         load_module nxp_i2c || true
         load_module p73 || true
 
+        cleanup_vendor_dlkm_ro
         set_prop_safe vendor.rodin.modules.ready 1
         log "=== load complete ==="
         exit 0
@@ -244,7 +304,11 @@ case "${MODE}" in
 
     haptics)
         log "loading haptics module after touch ready"
+        if ! has_exact_module_or_loaded si_haptic; then
+            try_mount_vendor_dlkm_ro || true
+        fi
         if load_module si_haptic; then
+            cleanup_vendor_dlkm_ro
             attempt=0
             bound=0
             while [ "${attempt}" -lt "${HAPTIC_WAIT_ATTEMPTS}" ]; do
@@ -263,6 +327,7 @@ case "${MODE}" in
                 set_prop_safe vendor.rodin.haptics.ready 0
             fi
         else
+            cleanup_vendor_dlkm_ro
             log "haptics module failed to load"
             set_prop_safe vendor.rodin.haptics.ready 0
         fi
