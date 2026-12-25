@@ -102,7 +102,51 @@ env:
   VENDOR_RECOVERY_COMMIT: 428b7583b2a94df82d4031ebcc4729f847b684b5
 
 jobs:
+  vbpatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the device tree
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install cross-compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Keep gcc-aarch64-linux-gnu in its own job: on Ubuntu 24.04 it
+          # conflicts with gcc-multilib required by the AOSP build job.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            file gcc gcc-aarch64-linux-gnu libc6-dev-arm64-cross zstd
+
+      - name: Test and cross-compile rodin_vbpatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest tools.tests.test_vbpatch
+          install -d out
+          aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -Werror \
+            -o out/rodin_vbpatch \
+            device/xiaomi/rodin/tools/rodin-vbpatch/rodin_vbpatch.c
+          chmod 755 out/rodin_vbpatch
+          file_out="$(file out/rodin_vbpatch)"
+          echo "$file_out"
+          echo "$file_out" | grep -q 'ARM aarch64'
+          echo "$file_out" | grep -q 'statically linked'
+          ls -lh out/rodin_vbpatch
+
+      - name: Upload rodin_vbpatch binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: rodin-vbpatch-aarch64
+          path: out/rodin_vbpatch
+          if-no-files-found: error
+          retention-days: 1
+
   build:
+    needs: vbpatch
     # A workflow_dispatch choice cannot be spliced into a YAML list directly, so
     # build the label list from JSON. `none` keeps the runner's own scratch disk;
     # the named disk is an explicit, billed opt-in and works when the scratch
@@ -169,7 +213,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache cpio curl device-tree-compiler flex \
-            g++-multilib gcc-aarch64-linux-gnu gcc-multilib git gnupg gperf imagemagick \
+            g++-multilib gcc-multilib git gnupg gperf imagemagick \
             lib32ncurses-dev lib32readline-dev lib32z1-dev libelf-dev \
             libncurses-dev libsdl1.2-dev libssl-dev \
             libxml2-utils lz4 openjdk-17-jdk-headless pngcrush \
@@ -609,6 +653,12 @@ jobs:
             done
           fi
 
+      - name: Download rodin_vbpatch binary
+        uses: actions/download-artifact@v4
+        with:
+          name: rodin-vbpatch-aarch64
+          path: ${{ github.workspace }}/vbpatch-bin
+
       - name: Build KernelFlasher ZIP
         shell: bash
         working-directory: ${{ env.FOX_TOP }}
@@ -618,9 +668,7 @@ jobs:
           universal_img="${images_dir}/OrangeFox-rodin-Universal-AVB-DISABLED.img"
           test -f "$universal_img"
           test "$(stat -c %s "$universal_img")" -eq 67108864
-
-          # Run host unit tests for rodin_vbpatch before cross-compiling
-          ( cd "$GITHUB_WORKSPACE/device-tree" && python3 -m unittest tools.tests.test_vbpatch )
+          test -f "$GITHUB_WORKSPACE/vbpatch-bin/rodin_vbpatch"
 
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
@@ -637,15 +685,8 @@ jobs:
           cp -f "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/installer/anykernel.sh" "$stage/anykernel.sh"
           chmod 755 "$stage/anykernel.sh"
 
-          # Cross-compile static aarch64 rodin_vbpatch
-          aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -Werror \
-            -o "$stage/tools/rodin_vbpatch" \
-            "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/rodin-vbpatch/rodin_vbpatch.c"
+          cp -f "$GITHUB_WORKSPACE/vbpatch-bin/rodin_vbpatch" "$stage/tools/rodin_vbpatch"
           chmod 755 "$stage/tools/rodin_vbpatch"
-          file_out="$(file "$stage/tools/rodin_vbpatch")"
-          echo "$file_out"
-          echo "$file_out" | grep -q 'ARM aarch64'
-          echo "$file_out" | grep -q 'statically linked'
 
           cp -f "$universal_img" "$stage/universal.img"
 
