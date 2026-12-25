@@ -486,10 +486,12 @@ class OrangeFoxPackerTests(unittest.TestCase):
             },
         )
         hos_dir = "lib/modules/6.6.118-android15-8-gb0395fa07b32-4k/"
-        oss16_dir = "lib/modules/6.6.89-android15-8-g03fb7c87b0b5-4k/"
+        oss16_dir = "lib/modules/6.6.089-android15-8-g03fb7c87b0b5-4k/"
         a17_dir = "lib/modules/6.6.143-android15-8-ge6c23f621ca6-4k/"
         lineage_dir = "lib/modules/6.6.143-android15-8-ge73c6b29af13-4k/"
         halcyon_dir = "lib/modules/6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c/"
+        # Ensure unpatched init_boot ASCII std::sort picks 6.6.089 (oldest GKI 6.6) first.
+        self.assertEqual(min(hos_dir, oss16_dir, a17_dir, lineage_dir, halcyon_dir), oss16_dir)
         self.assertEqual(
             sum(1 for k in files if k.startswith(hos_dir) and k.endswith(".ko")), 247
         )

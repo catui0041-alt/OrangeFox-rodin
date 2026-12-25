@@ -73,11 +73,23 @@ import vendor_ramdisk as vr  # noqa: E402
 CPIO_MAGIC = b"070701"
 HOS_RELEASE = "6.6.118-android15-8-gb0395fa07b32-4k"
 OSS16_RELEASE = "6.6.89-android15-8-g03fb7c87b0b5-4k"
+# Zero-pad 89 -> 089 so unpatched init_boot first_stage_init (ASCII std::sort)
+# selects the oldest GKI 6.6 KMI fallback instead of 6.6.118, which panics
+# 6.6.89 kernels like Robinhood-v1.3 on zram.ko (cgroup_add_dfl_cftypes).
+# Patched recovery first_stage_init parses %d.%d.%d in decimal (patch=89).
+OSS16_DIR = "6.6.089-android15-8-g03fb7c87b0b5-4k"
 AOSP17_RELEASE = "6.6.143-android15-8-ge6c23f621ca6-4k"
 LINEAGE_RELEASE = "6.6.143-android15-8-ge73c6b29af13-4k"
 HALCYON_RELEASE = "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c"
 A17_XM_POWER_VERMAGIC = "6.6.162-android15-8-g824580839cbc-dirty-4k"
 RELEASES = (HOS_RELEASE, OSS16_RELEASE, AOSP17_RELEASE, LINEAGE_RELEASE, HALCYON_RELEASE)
+RELEASE_DIRS = {
+    HOS_RELEASE: HOS_RELEASE,
+    OSS16_RELEASE: OSS16_DIR,
+    AOSP17_RELEASE: AOSP17_RELEASE,
+    LINEAGE_RELEASE: LINEAGE_RELEASE,
+    HALCYON_RELEASE: HALCYON_RELEASE,
+}
 VERMAGIC_RE = re.compile(rb"vermagic=([^\x00\n ]+)")
 MODULE_META_FILES = (
     "modules.alias",
@@ -710,7 +722,7 @@ def build_universal_platform_cpio(
         "first_stage_ramdisk/system/etc",
         "lib",
         "lib/modules",
-        *(f"lib/modules/{release}" for release in RELEASES),
+        *(f"lib/modules/{RELEASE_DIRS[release]}" for release in RELEASES),
     )
     for d in dirs:
         out.extend(_make_cpio_entry(d, stat.S_IFDIR | 0o755, ino))
@@ -727,7 +739,7 @@ def build_universal_platform_cpio(
             payload = module_sets[release].get(basename)
             if payload is None:
                 continue
-            dst_name = f"lib/modules/{release}/{basename}"
+            dst_name = f"lib/modules/{RELEASE_DIRS[release]}/{basename}"
             out.extend(_make_cpio_entry(dst_name, stat.S_IFREG | 0o644, ino, payload))
             ino += 1
     for release in RELEASES:
@@ -736,7 +748,7 @@ def build_universal_platform_cpio(
             payload = meta_sets[release][meta_name]
             if meta_name == "modules.dep":
                 payload = rewrite_modules_dep_relative(payload)
-            dst_meta = f"lib/modules/{release}/{meta_name}"
+            dst_meta = f"lib/modules/{RELEASE_DIRS[release]}/{meta_name}"
             out.extend(_make_cpio_entry(dst_meta, stat.S_IFREG | 0o644, ino, payload))
             ino += 1
 
@@ -768,7 +780,7 @@ def build_universal_platform_cpio(
     if counts != expected_counts:
         raise ValueError(f"universal module counts {counts} != {expected_counts}")
     for release, expected_ko in expected_counts.items():
-        prefix = f"lib/modules/{release}/"
+        prefix = f"lib/modules/{RELEASE_DIRS[release]}/"
         got_ko = sum(1 for p in built if p.startswith(prefix) and p.endswith(".ko"))
         if got_ko != expected_ko:
             raise ValueError(f"universal output {release}: expected {expected_ko} .ko, got {got_ko}")
@@ -779,7 +791,7 @@ def build_universal_platform_cpio(
     # Verify the guarded recovery-module copies really carry the return-zero
     # entry points in the emitted archive.
     for filename, symbols in prm.MODULE_TARGETS.items():
-        path = f"lib/modules/{OSS16_RELEASE}/{filename}"
+        path = f"lib/modules/{RELEASE_DIRS[OSS16_RELEASE]}/{filename}"
         blob = built[path]
         offsets = prm.find_elf64_symbol_file_offsets(blob, set(symbols))
         for symbol in symbols:
