@@ -71,6 +71,11 @@ on:
         required: false
         default: false
         type: boolean
+      repack_only:
+        description: Skip AOSP compile and repack cached recovery root + latest scripts/modules (~3 min)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -87,7 +92,7 @@ env:
   # system". The filesystem step below symlinks OrangeFox to the optional disk
   # when one is attached; this path stays the same either way.
   CCACHE_DIR: ${{ github.workspace }}/OrangeFox/out/ccache
-  CCACHE_MAXSIZE: 2G
+  CCACHE_MAXSIZE: 5G
   # Pinned source identity. OrangeFox source is R12.0; `fox_16.0` is the AOSP
   # Android 16 base, not an OrangeFox release number.
   MANIFEST_COMMIT: 64cf55fbad23f7b4677fc0b9ed6bc6e2e2cd8628
@@ -189,25 +194,39 @@ jobs:
           df -h "$base" | tail -1
 
       - name: Free runner disk space
-        uses: rokibhasansagar/slimhub_actions@main
-
-      - name: Reclaim the payloads slimhub leaves behind
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
-          # Same reclaim as the PBRP workflow: the image carries toolchains this
-          # build never touches. JAVA_HOME is resolved later, after apt installs
-          # openjdk-17.
+          # Fast direct reclaim replaces slimhub_actions (~3.6m -> ~20s): stop
+          # container services and remove preinstalled toolchains/SDKs this build
+          # never touches. JAVA_HOME is resolved later after apt installs jdk-17.
+          sudo systemctl stop docker docker.socket containerd 2>/dev/null || true
           sudo rm -rf \
             /usr/local/lib/android /opt/hostedtoolcache /usr/share/dotnet \
             /usr/local/.ghcup /opt/ghc /usr/share/swift /usr/local/share/boost \
             /usr/lib/jvm /opt/az /usr/local/share/powershell /usr/share/miniconda \
             /opt/google /usr/share/sbt /usr/share/kotlinc /usr/lib/google-cloud-sdk \
             /usr/local/lib/node_modules /usr/local/share/chromium \
-            /opt/microsoft /usr/local/share/vcpkg 2>/dev/null || true
+            /opt/microsoft /usr/local/share/vcpkg /usr/local/julia* \
+            /usr/local/aws-cli /usr/local/aws-sam-cli /usr/local/lib/heroku \
+            /usr/share/gradle* /usr/share/apache-maven* /usr/share/rust \
+            /opt/pipx /usr/local/graalvm /var/lib/docker \
+            /var/cache/apt/archives/* 2>/dev/null || true
           df -h "$GITHUB_WORKSPACE" | tail -1
 
+      - name: Install host packages (repack_only)
+        if: ${{ inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cpio lz4 python3 rsync unzip zip zstd
+          sudo apt-get clean
+
       - name: Install host packages
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -276,6 +295,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/device-tree/tools/verify-tree.sh"
 
       - name: Set up build swap
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -283,6 +303,7 @@ jobs:
           free -h
 
       - name: Check runner capacity
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -312,6 +333,7 @@ jobs:
           free -h
 
       - name: Install the repo tool
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -324,6 +346,7 @@ jobs:
       # No working-directory here on purpose: $FOX_TOP does not exist yet and
       # GitHub fails a step whose working directory is missing.
       - name: Sync OrangeFox sources
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -345,8 +368,9 @@ jobs:
           ( while sleep 60; do date -u '+%Y-%m-%dT%H:%M:%SZ sync heartbeat'; df -h "$GITHUB_WORKSPACE" | tail -1; done ) &
           heartbeat=$!
           trap 'kill "$heartbeat" 2>/dev/null || true' EXIT
-          sync_jobs="$(nproc)"
-          if [ "${sync_jobs}" -gt 16 ]; then sync_jobs=16; fi
+          # repo sync is network-bound, not CPU-bound: run 16 parallel fetches
+          # even on 4-vCPU hosted runners.
+          sync_jobs=16
           echo "syncing with ${sync_jobs} parallel repo jobs"
           ok=0
           for attempt in 1 2 3; do
@@ -368,6 +392,7 @@ jobs:
           [ "$ok" -eq 1 ]
 
       - name: Verify the pinned source identity
+        if: ${{ !inputs.repack_only }}
         shell: bash
         working-directory: ${{ env.FOX_TOP }}
         run: |
@@ -424,6 +449,7 @@ jobs:
           echo "OrangeFox source identity verified (R12.0, fox_16.0)"
 
       - name: Drop repo object stores and verify there is room to build
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -450,6 +476,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$FOX_TOP/device"
           rsync -a --delete --exclude .git --exclude .github \
             "$GITHUB_WORKSPACE/device-tree/device/" "$FOX_TOP/device/"
           test -f "$FOX_TOP/device/xiaomi/rodin/twrp_rodin.mk"
@@ -457,12 +484,14 @@ jobs:
           df -h "$FOX_TOP" | tail -1
 
       - name: Apply rodin recovery source fixes
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
           python3 "$FOX_TOP/device/xiaomi/rodin/tools/patch-orangefox-recovery.py" "$FOX_TOP"
 
       - name: Prepare the compiler cache directory
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -472,6 +501,7 @@ jobs:
           install -d "$CCACHE_DIR"
 
       - name: Restore compiler cache
+        if: ${{ !inputs.repack_only }}
         id: ccache_restore
         continue-on-error: true
         uses: actions/cache/restore@v4
@@ -482,6 +512,7 @@ jobs:
             orangefox-rodin-ccache-${{ runner.os }}-fox_16.0-
 
       - name: Configure compiler cache
+        if: ${{ !inputs.repack_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -490,6 +521,7 @@ jobs:
           ccache -z
 
       - name: Build vendor_boot
+        if: ${{ !inputs.repack_only }}
         shell: bash
         working-directory: ${{ env.FOX_TOP }}
         env:
@@ -510,12 +542,11 @@ jobs:
             exit 2
           fi
           if [ "$RUNNER_LABEL" = "ubuntu-24.04" ]; then
-            # GitHub's hosted 16 GB / 4-vCPU runner loses the agent to OOM
-            # when four parallel clang jobs run alongside the build tools.
-            # Keep the hosted fallback to two jobs and a smaller JVM heap;
-            # Avrea 16-vCPU runs keep the faster defaults.
+            # GitHub's hosted 16 GB / 4-vCPU runner can run 3 parallel clang
+            # jobs safely alongside the 16 GiB swap, NINJA_HIGHMEM_NUM_JOBS=1
+            # and a 3 GiB JVM heap cap.
             export _JAVA_OPTIONS=-Xmx3g
-            hosted_cap=2
+            hosted_cap=3
           else
             hosted_cap=24
           fi
@@ -549,8 +580,49 @@ jobs:
           test -d out/target/product/rodin/recovery/root
           echo "recovery root assembled"
 
+      - name: Save recovery root cache
+        if: ${{ !inputs.repack_only }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.FOX_TOP }}/out/target/product/rodin/recovery/root
+            ${{ env.FOX_TOP }}/out/host/linux-x86/bin/mkbootfs
+            ${{ env.FOX_TOP }}/out/host/linux-x86/bin/avbtool
+            ${{ env.FOX_TOP }}/out/host/linux-x86/lib64
+          key: orangefox-rodin-recovery-root-${{ runner.os }}-${{ env.RECOVERY_COMMIT }}-${{ env.SYSTEM_CORE_COMMIT }}-${{ env.SYSTEM_VOLD_COMMIT }}-${{ hashFiles('device-tree/device/xiaomi/rodin/tools/patch-orangefox-recovery.py', 'device-tree/device/xiaomi/rodin/BoardConfig.mk', 'device-tree/device/xiaomi/rodin/fox_rodin.mk', 'device-tree/device/xiaomi/rodin/device.mk', 'device-tree/device/xiaomi/rodin/twrp_rodin.mk') }}
+
+      - name: Restore recovery root cache (repack_only)
+        if: ${{ inputs.repack_only }}
+        id: recovery_root_restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.FOX_TOP }}/out/target/product/rodin/recovery/root
+            ${{ env.FOX_TOP }}/out/host/linux-x86/bin/mkbootfs
+            ${{ env.FOX_TOP }}/out/host/linux-x86/bin/avbtool
+            ${{ env.FOX_TOP }}/out/host/linux-x86/lib64
+          key: orangefox-rodin-recovery-root-${{ runner.os }}-${{ env.RECOVERY_COMMIT }}-${{ env.SYSTEM_CORE_COMMIT }}-${{ env.SYSTEM_VOLD_COMMIT }}-${{ hashFiles('device-tree/device/xiaomi/rodin/tools/patch-orangefox-recovery.py', 'device-tree/device/xiaomi/rodin/BoardConfig.mk', 'device-tree/device/xiaomi/rodin/fox_rodin.mk', 'device-tree/device/xiaomi/rodin/device.mk', 'device-tree/device/xiaomi/rodin/twrp_rodin.mk') }}
+
+      - name: Verify and overlay recovery root (repack_only)
+        if: ${{ inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.recovery_root_restore.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::repack_only requires an exact recovery root cache hit matching the pinned commits and patcher/mk files. Run a full build (repack_only=false) first."
+            exit 1
+          fi
+          root_dir="$FOX_TOP/out/target/product/rodin/recovery/root"
+          test -d "$root_dir"
+          test -x "$FOX_TOP/out/host/linux-x86/bin/mkbootfs"
+          test -x "$FOX_TOP/out/host/linux-x86/bin/avbtool"
+          rsync -a "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/recovery/root/" "$root_dir/"
+          chmod 755 "$root_dir/system/bin/load-touch-modules.sh" "$root_dir/system/bin/rodin-safety-check" 2>/dev/null || true
+          echo "cached recovery root verified and overlaid with latest device-tree recovery/root"
+
       - name: Show compiler cache statistics
-        if: always()
+        if: ${{ always() && !inputs.repack_only }}
         shell: bash
         run: |
           ccache -s || true
@@ -906,7 +978,7 @@ jobs:
           retention-days: 14
 
       - name: Save compiler cache
-        if: ${{ !cancelled() && steps.ccache_restore.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && !inputs.repack_only && steps.ccache_restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
