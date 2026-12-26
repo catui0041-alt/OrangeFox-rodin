@@ -36,7 +36,7 @@ Builds produce:
 
 - `OrangeFox-rodin-Universal-AVB-ENABLED.img` — universal `vendor_boot` image with unsigned AVB hash footer.
 - `OrangeFox-rodin-Universal-AVB-DISABLED.img` — universal `vendor_boot` image with AVB fstab flags stripped.
-- `OrangeFox-rodin-Universal-KernelFlasher.zip` — on-device repack ZIP that backs up your stock `vendor_boot`, preserves your current ROM/kernel platform modules, DTB, bootconfig, and cmdline, and saves a custom image to `/sdcard/Download/OrangeFox-rodin-repacked_<slot>.img` for Fastboot flashing.
+- `rodin-repack.sh` + `rodin_vbpatch` — standalone Termux / MT Manager repacker that preserves your current ROM/kernel platform modules, DTB, bootconfig, and cmdline, and outputs `/sdcard/Download/OrangeFox-rodin-repacked_<slot>.img` for Fastboot flashing.
 
 Checksums for both the latest release images and all prebuilt baselines are listed in [`SHA256S.txt`](SHA256S.txt).
 
@@ -54,19 +54,22 @@ fastboot flash vendor_boot OrangeFox-rodin-Universal-AVB-DISABLED.img
 fastboot reboot recovery
 ```
 
-### Method 2 — Custom Repack via [Kernel Flasher (Root)](https://github.com/fatalcoder524/KernelFlasher/releases) + Fastboot
+### Method 2 — Custom Repack via `rodin-repack.sh` (Termux / MT Manager) + Fastboot
 
 > **Why Fastboot is still required:** On `rodin` (MT6899), the bootloader enables UFS hardware write protection on `vendor_boot` (`Sense Key 0x7 / ASC 0x27`) while Android is booted, so no root app can overwrite `vendor_boot` directly from inside booted Android.
 
-1. Flash `OrangeFox-rodin-Universal-KernelFlasher.zip` in Kernel Flasher. It automatically backs up your stock `vendor_boot`, repacks OrangeFox with your exact ROM/kernel modules, DTB, and bootconfig, and saves the custom image to:
+1. Place `rodin-repack.sh`, `rodin_vbpatch`, and `OrangeFox-rodin-Universal-AVB-DISABLED.img` in `/sdcard/Download/`.
 
-   ```text
-   /sdcard/Download/OrangeFox-rodin-repacked_a.img
+2. Run in **Termux** or **MT Manager**:
+
+   ```bash
+   sh /sdcard/Download/rodin-repack.sh
    ```
 
-   *(or `OrangeFox-rodin-repacked_b.img` on Slot B)*
+   - Option `1`: dump your active `vendor_boot` (root) and save a backup automatically.
+   - Option `2`: select any `vendor_boot.img` file (**no root needed**).
 
-2. Flash the generated image via **Fastboot** (from PC, or from another Android phone using **Bugjaeger + OTG**):
+3. Flash the generated image (`/sdcard/Download/OrangeFox-rodin-repacked_a.img`, or `_b.img` on Slot B) via **Fastboot** (PC, or another phone with **Bugjaeger + OTG**):
 
    ```bash
    fastboot flash vendor_boot OrangeFox-rodin-repacked_a.img
