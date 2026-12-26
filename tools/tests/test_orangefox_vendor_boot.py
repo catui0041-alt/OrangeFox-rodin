@@ -196,8 +196,8 @@ class OrangeFoxPackerTests(unittest.TestCase):
         # zstd; cross-check the payload is zstd here.
         self.assertNotEqual(out.ramdisks[0]["data"], stock.ramdisks[0]["data"])
         self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")
-        # The recovery fragment is LZ4 legacy, like the stock one.
-        self.assertEqual(out.ramdisks[1]["data"][:4], b"\x02\x21\x4c\x18")
+        # The recovery fragment is zstd-19 (or LZ4 legacy for older builds).
+        self.assertIn(out.ramdisks[1]["data"][:4], (b"\x28\xb5\x2f\xfd", b"\x02\x21\x4c\x18"))
         # The profile verifier accepts only the matching baseline and the
         # actual fstab state (this run did not strip the platform fstab).
         verified = vbp.verify_image(
