@@ -1,0 +1,990 @@
+name: Build OrangeFox for rodin
+
+# Cloud build for the OrangeFox R12.0 / fox_16.0 (AOSP Android 16) recovery of
+# POCO X7 Pro / Redmi Turbo 4.
+#
+# Manual dispatch only. No image produced here is flash-approved: a successful
+# CI run proves that the pinned sources compile, that the repack container keeps
+# the stock platform/DTB/footer, and that the static checks pass. It does not
+# prove hardware boot, FBE, touch, display, USB or normal Android boot.
+#
+# The build deliberately does NOT trigger on push. An unapproved artifact should
+# never appear because a documentation commit landed.
+#
+# Avrea runners
+# -------------
+# The default runner label is Avrea's pinned Ubuntu 24.04 16-vCPU runner. To use it:
+#   1. sign in at https://console.avrea.com and install the Avrea GitHub App on
+#      this repository (or its organization);
+#   2. keep this workflow in .github/workflows/ (GitHub still schedules it);
+#   3. optionally enable Git checkout acceleration and the colocated cache.
+# Pin 24.04 rather than `latest`: Avrea's `latest` already resolves to 26.04,
+# whose apt package names differ (libxml2 and liblz4-tool have no candidate),
+# and AOSP 16 host setup is validated on 24.04.
+# If the App is not installed on this repository, the job stays queued and no
+# build starts. Choose the `ubuntu-24.04` input value to fall back to GitHub's
+# hosted runner instead. Avrea's runner disk size is not documented; the
+# capacity gate below fails early with an explicit message if it is too small.
+# A named persistent disk adds capacity, but a workflow_dispatch run discards
+# its changes, so it is not a cross-run cache; actions/cache holds ccache.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label (Avrea needs the Avrea GitHub App installed)
+        required: true
+        default: avrea-ubuntu-24.04-16-vcpu
+        type: choice
+        options:
+          - avrea-ubuntu-24.04-16-vcpu
+          - avrea-ubuntu-24.04-32-vcpu
+          - avrea-ubuntu-24.04-8-vcpu
+          - ubuntu-24.04
+      build_jobs:
+        description: Ninja jobs; 0 = auto (nproc, capped at 24)
+        required: true
+        default: "0"
+        type: string
+      disk:
+        description: Avrea persistent disk (billed per GB); none = runner scratch disk
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - avrea-disk-ofox-200gb
+      profiles:
+        description: Firmware profile to build (Universal .img + KernelFlasher repack ZIP only)
+        required: true
+        default: universal
+        type: choice
+        options:
+          - universal
+      sign_image:
+        description: Add the unsigned AVB hash footer (stock NONE shape, no test key)
+        required: true
+        default: true
+        type: boolean
+      keep_work:
+        description: Keep the packer work directory as an artifact for inspection
+        required: false
+        default: false
+        type: boolean
+      repack_only:
+        description: Skip AOSP compile and repack cached recovery root + latest scripts/modules (~3 min)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: orangefox-rodin-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FOX_TOP: ${{ github.workspace }}/OrangeFox
+  # The Soong compile sandbox mounts the source tree read-only and only out/ is
+  # writable. ccache must therefore live under the build output, not in the
+  # workspace root, or every compile dies with "ccache: error: Read-only file
+  # system". The filesystem step below symlinks OrangeFox to the optional disk
+  # when one is attached; this path stays the same either way.
+  CCACHE_DIR: ${{ github.workspace }}/OrangeFox/out/ccache
+  CCACHE_MAXSIZE: 5G
+  # Pinned source identity. OrangeFox source is R12.0; `fox_16.0` is the AOSP
+  # Android 16 base, not an OrangeFox release number.
+  MANIFEST_COMMIT: 64cf55fbad23f7b4677fc0b9ed6bc6e2e2cd8628
+  RECOVERY_COMMIT: 2a59df001b3cd201f1bcb7deda1b2ac927216467
+  # system/core carries the patched first_stage_init.cpp module-dir guard and
+  # is a moving branch in fox.xml; pin it so the reviewed source is patched.
+  SYSTEM_CORE_COMMIT: 566bd81496cb8e99b2739d32397254153c43edd1
+  SYSTEM_VOLD_COMMIT: 0e8ed4048ff19a1d3d1e3bd9c9842229ba315dc9
+  BUILD_MAKE_COMMIT: 1bffc0092f671d6fc2bd3604c56ccc30856ce4a6
+  BUILD_SOONG_COMMIT: 6dc77879464584ef3f178cae622134ed0bf19e1e
+  VENDOR_TWRP_COMMIT: 3e0b71f4d1f624f7ea462507a1b974d80cc65627
+  VENDOR_RECOVERY_COMMIT: 428b7583b2a94df82d4031ebcc4729f847b684b5
+
+jobs:
+  vbpatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the device tree
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install cross-compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Keep gcc-aarch64-linux-gnu in its own job: on Ubuntu 24.04 it
+          # conflicts with gcc-multilib required by the AOSP build job.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            file gcc gcc-aarch64-linux-gnu libc6-dev-arm64-cross zstd
+
+      - name: Test and cross-compile rodin_vbpatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n device/xiaomi/rodin/installer/anykernel.sh
+          python3 -m unittest tools.tests.test_vbpatch
+          install -d out
+          aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -Werror \
+            -o out/rodin_vbpatch \
+            device/xiaomi/rodin/tools/rodin-vbpatch/rodin_vbpatch.c
+          chmod 755 out/rodin_vbpatch
+          file_out="$(file out/rodin_vbpatch)"
+          echo "$file_out"
+          echo "$file_out" | grep -q 'ARM aarch64'
+          echo "$file_out" | grep -q 'statically linked'
+          ls -lh out/rodin_vbpatch
+
+      - name: Upload rodin_vbpatch binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: rodin-vbpatch-aarch64
+          path: out/rodin_vbpatch
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: vbpatch
+    # A workflow_dispatch choice cannot be spliced into a YAML list directly, so
+    # build the label list from JSON. `none` keeps the runner's own scratch disk;
+    # the named disk is an explicit, billed opt-in and works when the scratch
+    # disk is too small for an AOSP 16 checkout.
+    runs-on: ${{ fromJSON(inputs.disk == 'none' && format('["{0}"]', inputs.runner) || format('["{0}","{1}"]', inputs.runner, inputs.disk)) }}
+    timeout-minutes: 420
+    steps:
+      - name: Check out the device tree
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          path: device-tree
+
+      - name: Select the build filesystem
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Avrea exposes an attached persistent disk through PERSISTENT_DISK_PATH.
+          # Put the source tree and ccache there when the optional disk label is
+          # selected; otherwise use the runner's scratch filesystem. AOSP 16 does
+          # not fit in a small default runner disk. The workspace path is kept as
+          # the stable FOX_TOP so the ccache path, actions/cache path and packer
+          # do not change shape; it is a symlink when the disk is attached.
+          if [ -n "${PERSISTENT_DISK_PATH:-}" ]; then
+            base="$PERSISTENT_DISK_PATH"
+            install -d "${base}/OrangeFox"
+            ln -sfn "${base}/OrangeFox" "${GITHUB_WORKSPACE}/OrangeFox"
+            echo "using the Avrea persistent disk at ${base}"
+          else
+            base="$GITHUB_WORKSPACE"
+            echo "using the runner scratch filesystem at ${base}"
+          fi
+          install -d "$base"
+          echo "FOX_TOP=${GITHUB_WORKSPACE}/OrangeFox" >> "$GITHUB_ENV"
+          # CCACHE_DIR stays under the build output: the Soong compile sandbox
+          # makes the rest of the source tree read-only, so a workspace-root
+          # cache dies with "ccache: error: Read-only file system".
+          echo "CCACHE_DIR=${GITHUB_WORKSPACE}/OrangeFox/out/ccache" >> "$GITHUB_ENV"
+          df -h "$base" | tail -1
+
+      - name: Free runner disk space
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Fast direct reclaim replaces slimhub_actions (~3.6m -> ~20s): stop
+          # container services and remove preinstalled toolchains/SDKs this build
+          # never touches. JAVA_HOME is resolved later after apt installs jdk-17.
+          sudo systemctl stop docker docker.socket containerd 2>/dev/null || true
+          sudo rm -rf \
+            /usr/local/lib/android /opt/hostedtoolcache /usr/share/dotnet \
+            /usr/local/.ghcup /opt/ghc /usr/share/swift /usr/local/share/boost \
+            /usr/lib/jvm /opt/az /usr/local/share/powershell /usr/share/miniconda \
+            /opt/google /usr/share/sbt /usr/share/kotlinc /usr/lib/google-cloud-sdk \
+            /usr/local/lib/node_modules /usr/local/share/chromium \
+            /opt/microsoft /usr/local/share/vcpkg /usr/local/julia* \
+            /usr/local/aws-cli /usr/local/aws-sam-cli /usr/local/lib/heroku \
+            /usr/share/gradle* /usr/share/apache-maven* /usr/share/rust \
+            /opt/pipx /usr/local/graalvm /var/lib/docker \
+            /var/cache/apt/archives/* 2>/dev/null || true
+          df -h "$GITHUB_WORKSPACE" | tail -1
+
+      - name: Install host packages (repack_only)
+        if: ${{ inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cpio lz4 python3 rsync unzip zip zstd
+          sudo apt-get clean
+
+      - name: Install host packages
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl device-tree-compiler flex \
+            g++-multilib gcc-multilib git gnupg gperf imagemagick \
+            lib32ncurses-dev lib32readline-dev lib32z1-dev libelf-dev \
+            libncurses-dev libsdl1.2-dev libssl-dev \
+            libxml2-utils lz4 openjdk-17-jdk-headless pngcrush \
+            python-is-python3 python3 ripgrep rsync schedtool squashfs-tools \
+            unzip xsltproc zip zlib1g-dev zstd patchelf
+          sudo apt-get clean
+          java_home="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          test -x "${java_home}/bin/java"
+          echo "JAVA_HOME=${java_home}" >> "$GITHUB_ENV"
+
+      - name: Verify the device tree carries its prebuilts
+        shell: bash
+        run: |
+          set -euo pipefail
+          tree="$GITHUB_WORKSPACE/device-tree"
+          missing=0
+          for f in \
+            device/xiaomi/rodin/prebuilt/vendor_boot_stock.img \
+            device/xiaomi/rodin/prebuilt/vendor_ramdisk00 \
+            device/xiaomi/rodin/prebuilt/dtb/mt6899-rodin.dtb \
+            device/xiaomi/rodin/prebuilt/vendor_boot_profiles.json \
+            device/xiaomi/rodin/prebuilt/profiles/os3_cn/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os3_cn/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os4_global/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os4_global/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os4_cn/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/os4_cn/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp16/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp16/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp16/bootconfig \
+            device/xiaomi/rodin/prebuilt/profiles/aosp17/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp17/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/aosp17/bootconfig \
+            device/xiaomi/rodin/prebuilt/profiles/oss16/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/oss17/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/lineage24/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/halcyon/vendor_boot_stock.img.zst \
+            device/xiaomi/rodin/prebuilt/profiles/halcyon/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/halcyon/bootconfig
+          do
+            if [ ! -s "${tree}/${f}" ]; then
+              echo "::error::missing ${f}. Run device/xiaomi/rodin/tools/extract-prebuilts.sh against a firmware dump and commit the result."
+              missing=1
+            fi
+          done
+          [ "${missing}" -eq 0 ]
+          test "$(stat -c %s "$tree/device/xiaomi/rodin/prebuilt/vendor_boot_stock.img")" -eq 67108864
+          python3 "$tree/device/xiaomi/rodin/tools/vendor_boot_profiles.py" check-manifest
+          echo "prebuilts present"
+
+      - name: Verify the device tree is self-consistent
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Run the same checks before the multi-hour compile: a recovery file
+          # that shadows the platform fstab, a product file that names the wrong
+          # region, or a script that lost its exec bit otherwise only surfaces
+          # long after the build started.
+          bash "$GITHUB_WORKSPACE/device-tree/tools/verify-tree.sh"
+
+      - name: Set up build swap
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          MIN_SWAP_GIB=16 bash "$GITHUB_WORKSPACE/device-tree/tools/setup-swap.sh"
+          free -h
+
+      - name: Check runner capacity
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          capacity_path="$FOX_TOP"
+          [[ -e "$capacity_path" ]] || capacity_path="${FOX_TOP%/*}"
+          available_kib="$(df -Pk "$capacity_path" | awk 'NR == 2 {print $4}')"
+          # An AOSP 16 recovery tree plus out/ is larger than the PBRP tree.
+          # These are conservative gates, not measured requirements for a full
+          # fox_16.0 checkout; the post-sync check is the real limit. Measure the
+          # disk that actually backs OrangeFox: it is a symlink to the optional
+          # Avrea persistent disk when that input is selected.
+          required_kib=$((55 * 1024 * 1024))
+          warn_kib=$((90 * 1024 * 1024))
+          if [ -z "${available_kib}" ] || [ "${available_kib}" -lt "${required_kib}" ]; then
+            echo "::error::an OrangeFox fox_16.0 build needs at least 55 GiB free after runner cleanup; found $((available_kib / 1024 / 1024)) GiB. Use a larger runner, or dispatch again with the 200 GB Avrea persistent-disk option (billed per GB)."
+            exit 1
+          fi
+          if [ "${available_kib}" -lt "${warn_kib}" ]; then
+            echo "::warning::$((available_kib / 1024 / 1024)) GiB free, under the 90 GiB usually needed for this tree; the post-sync check decides."
+          fi
+          memory_kib="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+          if [ "${memory_kib}" -lt $((14 * 1024 * 1024)) ]; then
+            echo "::error::This build needs a 16 GB-class runner; found $((memory_kib / 1024 / 1024)) GiB RAM."
+            exit 1
+          fi
+          df -h "$capacity_path"
+          free -h
+
+      - name: Install the repo tool
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d "$HOME/bin"
+          curl --fail --location --retry 5 --retry-all-errors \
+            https://storage.googleapis.com/git-repo-downloads/repo --output "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      # No working-directory here on purpose: $FOX_TOP does not exist yet and
+      # GitHub fails a step whose working directory is missing.
+      - name: Sync OrangeFox sources
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$FOX_TOP"
+          cd "$FOX_TOP"
+          git config --global http.lowSpeedLimit 1
+          git config --global http.lowSpeedTime 600
+          repo init --no-repo-verify --depth=1 \
+            -u https://gitlab.com/OrangeFox/manifest.git -b fox_16.0
+          # Detach the manifest at the reviewed commit so a moving branch cannot
+          # silently change the tree between the review and the build.
+          if ! git -C .repo/manifests fetch --depth=1 origin "${MANIFEST_COMMIT}" 2>/dev/null; then
+            echo "::warning::direct commit fetch failed; fetching the branch history instead"
+            git -C .repo/manifests fetch --unshallow origin fox_16.0 2>/dev/null || \
+              git -C .repo/manifests fetch origin fox_16.0
+          fi
+          git -C .repo/manifests checkout --detach "${MANIFEST_COMMIT}"
+          git -C .repo/manifests rev-parse HEAD
+          ( while sleep 60; do date -u '+%Y-%m-%dT%H:%M:%SZ sync heartbeat'; df -h "$GITHUB_WORKSPACE" | tail -1; done ) &
+          heartbeat=$!
+          trap 'kill "$heartbeat" 2>/dev/null || true' EXIT
+          # repo sync is network-bound, not CPU-bound: run 16 parallel fetches
+          # even on 4-vCPU hosted runners.
+          sync_jobs=16
+          echo "syncing with ${sync_jobs} parallel repo jobs"
+          ok=0
+          for attempt in 1 2 3; do
+            # --no-manifest-update is required with a detached manifest. repo
+            # builds ManifestProject with revisionExpr=refs/heads/<default>,
+            # and PreSync only replaces it when the checkout is on a branch.
+            # Without this flag, repo sync tries to fetch refs/heads/master and
+            # fails before syncing any project. The checked-out manifest is
+            # already the reviewed commit, so skipping its update is intended.
+            if repo sync -c -j"${sync_jobs}" --retry-fetches=3 --no-clone-bundle --no-tags \
+                 --optimized-fetch --no-manifest-update; then
+              ok=1; break
+            fi
+            echo "::warning::sync attempt ${attempt} failed, retrying"
+            sleep $((attempt * 20))
+          done
+          kill "$heartbeat" 2>/dev/null || true
+          trap - EXIT
+          [ "$ok" -eq 1 ]
+
+      - name: Verify the pinned source identity
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        working-directory: ${{ env.FOX_TOP }}
+        run: |
+          set -euo pipefail
+          # Check out the reviewed commits explicitly. `vendor/recovery` is
+          # pinned to the moving `main` branch in fox.xml, so without this the
+          # tree would change whenever upstream does. If a pinned commit is no
+          # longer reachable, the checkout fails and the build stops.
+          pin() {
+            local path="$1" want="$2" remote
+            # repo sync uses --depth=1, so a reviewed commit is usually an
+            # ancestor whose tree was never downloaded. Fetch that exact commit
+            # before checking it out; `git checkout` otherwise fails with
+            # "unable to read tree (<sha>)". repo names the remote after the
+            # manifest remote, not "origin".
+            if ! git -C "$path" cat-file -e "${want}^{tree}" 2>/dev/null; then
+              remote="$(git -C "$path" remote | head -n1)"
+              [[ -n "$remote" ]] || { echo "::error::${path} has no git remote" >&2; return 1; }
+              git -C "$path" fetch --depth=1 "$remote" "$want" 2>/dev/null || \
+                git -C "$path" fetch --unshallow "$remote"
+            fi
+            git -C "$path" cat-file -e "${want}^{tree}" || {
+              echo "::error::${path} still lacks the tree for ${want}" >&2
+              return 1
+            }
+            git -C "$path" checkout --detach "$want" >/dev/null
+          }
+          pin bootable/recovery "${RECOVERY_COMMIT}"
+          pin system/core       "${SYSTEM_CORE_COMMIT}"
+          pin system/vold       "${SYSTEM_VOLD_COMMIT}"
+          pin build/make        "${BUILD_MAKE_COMMIT}"
+          pin build/soong       "${BUILD_SOONG_COMMIT}"
+          pin vendor/twrp       "${VENDOR_TWRP_COMMIT}"
+          pin vendor/recovery   "${VENDOR_RECOVERY_COMMIT}"
+          check() {
+            local path="$1" want="$2" got
+            got="$(git -C "$path" rev-parse HEAD)"
+            if [ "$got" != "$want" ]; then
+              echo "::error::${path} is ${got}, expected pinned ${want}. The manifest or a project moved; do not build until the review is repeated."
+              return 1
+            fi
+            printf '  ok    %-22s %s\n' "$path" "${got}"
+          }
+          check .repo/manifests  "${MANIFEST_COMMIT}"
+          check bootable/recovery "${RECOVERY_COMMIT}"
+          check system/core       "${SYSTEM_CORE_COMMIT}"
+          check system/vold       "${SYSTEM_VOLD_COMMIT}"
+          check build/make        "${BUILD_MAKE_COMMIT}"
+          check build/soong       "${BUILD_SOONG_COMMIT}"
+          check vendor/twrp       "${VENDOR_TWRP_COMMIT}"
+          check vendor/recovery   "${VENDOR_RECOVERY_COMMIT}"
+          # The release identity is a source fact, not a guess.
+          grep -q 'FOX_INTERNAL_RELEASE := R12.0' bootable/recovery/orangefox.mk
+          echo "OrangeFox source identity verified (R12.0, fox_16.0)"
+
+      - name: Drop repo object stores and verify there is room to build
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          du -sh "$FOX_TOP/.repo" 2>/dev/null || true
+          # Remove only the git object stores. .repo/manifests must stay: the
+          # build parses it, and repo's own bookkeeping still expects it.
+          rm -rf "$FOX_TOP/.repo/projects" "$FOX_TOP/.repo/project-objects" \
+            "$FOX_TOP/.repo/objects" 2>/dev/null || true
+          if [ ! -f "$FOX_TOP/.repo/manifests/default.xml" ]; then
+            echo "::error::.repo/manifests/default.xml is missing."
+            exit 1
+          fi
+          du -sh "$FOX_TOP/.repo" 2>/dev/null || true
+          du -sh "$FOX_TOP" 2>/dev/null || true
+          available_kib="$(df -Pk "$FOX_TOP" | awk 'NR == 2 {print $4}')"
+          available_gib=$((available_kib / 1024 / 1024))
+          echo "free after checkout: ${available_gib} GiB"
+          if [ "${available_gib}" -lt 30 ]; then
+            echo "::error::only ${available_gib} GiB free after the source checkout, and out/ alone needs about 30 GiB. Use a larger runner."
+            exit 1
+          fi
+
+      - name: Install the rodin device tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$FOX_TOP/device"
+          rsync -a --delete --exclude .git --exclude .github \
+            "$GITHUB_WORKSPACE/device-tree/device/" "$FOX_TOP/device/"
+          test -f "$FOX_TOP/device/xiaomi/rodin/twrp_rodin.mk"
+          test -f "$FOX_TOP/device/xiaomi/rodin/fox_rodin.mk"
+          df -h "$FOX_TOP" | tail -1
+
+      - name: Apply rodin recovery source fixes
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$FOX_TOP/device/xiaomi/rodin/tools/patch-orangefox-recovery.py" "$FOX_TOP"
+
+      - name: Prepare the compiler cache directory
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # actions/cache/restore needs the path to exist before it runs. The
+          # directory is under out/, which is also the only writable part of
+          # the tree inside the Soong compile sandbox.
+          install -d "$CCACHE_DIR"
+
+      - name: Restore compiler cache
+        if: ${{ !inputs.repack_only }}
+        id: ccache_restore
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: orangefox-rodin-ccache-${{ runner.os }}-fox_16.0-${{ hashFiles('device-tree/device/xiaomi/rodin/**', 'device-tree/.github/workflows/orangefox-build.yml') }}
+          restore-keys: |
+            orangefox-rodin-ccache-${{ runner.os }}-fox_16.0-
+
+      - name: Configure compiler cache
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d "$CCACHE_DIR"
+          ccache -M "$CCACHE_MAXSIZE"
+          ccache -z
+
+      - name: Build vendor_boot
+        if: ${{ !inputs.repack_only }}
+        shell: bash
+        working-directory: ${{ env.FOX_TOP }}
+        env:
+          ALLOW_MISSING_DEPENDENCIES: "true"
+          GOGC: "20"
+          _JAVA_OPTIONS: -Xmx6g
+          USE_CCACHE: "1"
+          CCACHE_EXEC: /usr/bin/ccache
+          CCACHE_COMPILERCHECK: content
+          CCACHE_COMPRESS: "true"
+          RUNNER_LABEL: ${{ inputs.runner }}
+          BUILD_JOBS: ${{ inputs.build_jobs }}
+        run: |
+          set -euo pipefail
+          jobs="${BUILD_JOBS:-0}"
+          if ! [[ "$jobs" =~ ^[0-9]+$ ]]; then
+            echo "error: build_jobs must be a non-negative integer, got '${jobs}'" >&2
+            exit 2
+          fi
+          if [ "$RUNNER_LABEL" = "ubuntu-24.04" ]; then
+            # GitHub's hosted 16 GB / 4-vCPU runner can run 3 parallel clang
+            # jobs safely alongside the 16 GiB swap, NINJA_HIGHMEM_NUM_JOBS=1
+            # and a 3 GiB JVM heap cap.
+            export _JAVA_OPTIONS=-Xmx3g
+            hosted_cap=3
+          else
+            hosted_cap=24
+          fi
+          # The patched build/soong forwards GOMEMLIMIT to soong_build, which
+          # ninja starts with env -i. Leave 30% of RAM for the runner agent,
+          # soong_ui, ninja and the page cache so soong_build cannot push the
+          # VM into swap thrash and get shut down mid-analysis.
+          mem_kib="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+          mem_gib=$(( mem_kib / 1024 / 1024 ))
+          limit_gib=$(( mem_gib * 70 / 100 ))
+          if [ "${limit_gib}" -lt 8 ]; then limit_gib=8; fi
+          export GOMEMLIMIT="${limit_gib}GiB"
+          if [ "$jobs" = "0" ]; then
+            jobs="$(nproc)"
+            if [ "$jobs" -gt "${hosted_cap}" ]; then jobs="${hosted_cap}"; fi
+          fi
+          echo "building with ${jobs} jobs on $(nproc) vCPUs (runner ${RUNNER_LABEL}, GOMEMLIMIT ${GOMEMLIMIT})"
+          export NINJA_ARGS="-j${jobs} -l${jobs}"
+          export SOONG_UI_NINJA_ARGS="$NINJA_ARGS"
+          export NINJA_HIGHMEM_NUM_JOBS=$(( jobs > 8 ? 2 : 1 ))
+          ( while sleep 60; do date -u '+%Y-%m-%dT%H:%M:%SZ build heartbeat'; df -h "$GITHUB_WORKSPACE" | tail -1; free -h; ps -eo pid,rss,comm --sort=-rss | head -5; done ) &
+          heartbeat=$!
+          trap 'kill "$heartbeat" 2>/dev/null || true' EXIT
+          set +u
+          source build/envsetup.sh
+          lunch twrp_rodin-bp2a-eng
+          set -u
+          mka -j"${jobs}" vendorbootimage avbtool 2>&1 | tee "$GITHUB_WORKSPACE/orangefox-build.log"
+          kill "$heartbeat" 2>/dev/null || true
+          trap - EXIT
+          test -d out/target/product/rodin/recovery/root
+          echo "recovery root assembled"
+
+      - name: Save recovery root cache
+        if: ${{ !inputs.repack_only }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.FOX_TOP }}/out/target/product/rodin/recovery/root
+            ${{ env.FOX_TOP }}/out/host/linux-x86/bin/mkbootfs
+            ${{ env.FOX_TOP }}/out/host/linux-x86/bin/avbtool
+            ${{ env.FOX_TOP }}/out/host/linux-x86/lib64
+          key: orangefox-rodin-recovery-root-${{ runner.os }}-${{ env.RECOVERY_COMMIT }}-${{ env.SYSTEM_CORE_COMMIT }}-${{ env.SYSTEM_VOLD_COMMIT }}-${{ hashFiles('device-tree/device/xiaomi/rodin/tools/patch-orangefox-recovery.py', 'device-tree/device/xiaomi/rodin/BoardConfig.mk', 'device-tree/device/xiaomi/rodin/fox_rodin.mk', 'device-tree/device/xiaomi/rodin/device.mk', 'device-tree/device/xiaomi/rodin/twrp_rodin.mk') }}
+
+      - name: Restore recovery root cache (repack_only)
+        if: ${{ inputs.repack_only }}
+        id: recovery_root_restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.FOX_TOP }}/out/target/product/rodin/recovery/root
+            ${{ env.FOX_TOP }}/out/host/linux-x86/bin/mkbootfs
+            ${{ env.FOX_TOP }}/out/host/linux-x86/bin/avbtool
+            ${{ env.FOX_TOP }}/out/host/linux-x86/lib64
+          key: orangefox-rodin-recovery-root-${{ runner.os }}-${{ env.RECOVERY_COMMIT }}-${{ env.SYSTEM_CORE_COMMIT }}-${{ env.SYSTEM_VOLD_COMMIT }}-${{ hashFiles('device-tree/device/xiaomi/rodin/tools/patch-orangefox-recovery.py', 'device-tree/device/xiaomi/rodin/BoardConfig.mk', 'device-tree/device/xiaomi/rodin/fox_rodin.mk', 'device-tree/device/xiaomi/rodin/device.mk', 'device-tree/device/xiaomi/rodin/twrp_rodin.mk') }}
+
+      - name: Verify and overlay recovery root (repack_only)
+        if: ${{ inputs.repack_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.recovery_root_restore.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::repack_only requires an exact recovery root cache hit matching the pinned commits and patcher/mk files. Run a full build (repack_only=false) first."
+            exit 1
+          fi
+          root_dir="$FOX_TOP/out/target/product/rodin/recovery/root"
+          test -d "$root_dir"
+          test -x "$FOX_TOP/out/host/linux-x86/bin/mkbootfs"
+          test -x "$FOX_TOP/out/host/linux-x86/bin/avbtool"
+          rsync -a "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/recovery/root/" "$root_dir/"
+          chmod 755 "$root_dir/system/bin/load-touch-modules.sh" "$root_dir/system/bin/rodin-safety-check" 2>/dev/null || true
+          echo "cached recovery root verified and overlaid with latest device-tree recovery/root"
+
+      - name: Show compiler cache statistics
+        if: ${{ always() && !inputs.repack_only }}
+        shell: bash
+        run: |
+          ccache -s || true
+
+      - name: Assemble the OrangeFox vendor_boot
+        shell: bash
+        working-directory: ${{ env.FOX_TOP }}
+        run: |
+          set -euo pipefail
+          export TMPDIR="$GITHUB_WORKSPACE/ofox-work"
+          install -d "$TMPDIR"
+          flags=""
+          if [ "${{ inputs.sign_image }}" = "false" ]; then
+            flags="$flags --no-avb --strip-avb-fstab"
+          else
+            flags="$flags --both-avb"
+          fi
+          if [ "${{ inputs.keep_work }}" = "true" ]; then flags="$flags --keep-work"; fi
+          # Run through bash: the device tree is committed from a phone
+          # filesystem with no executable bit to preserve. The packer validates
+          # every selected firmware profile against its own pinned stock image,
+          # platform, module count/vermagic and AVB fingerprint, then publishes
+          # per-profile AVB-ENABLED and/or AVB-DISABLED images only after every
+          # check passes.
+          bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh $flags \
+            --profile "${{ inputs.profiles }}" \
+            --out-dir "out/target/product/rodin" \
+            2>&1 | tee -a "$GITHUB_WORKSPACE/orangefox-build.log"
+
+      - name: Validate the image
+        shell: bash
+        working-directory: ${{ env.FOX_TOP }}
+        run: |
+          set -euo pipefail
+          images_dir="out/target/product/rodin"
+          tsv="${images_dir}/RODIN-ORANGEFOX-OUTPUTS.tsv"
+          test -f "$tsv"
+          test -f "${images_dir}/RODIN-ORANGEFOX-SHA256SUMS.txt"
+          test -f "${images_dir}/RODIN-ORANGEFOX-BUILD.md"
+          ( cd "$images_dir" && sha256sum --check --strict RODIN-ORANGEFOX-SHA256SUMS.txt )
+          avbtool="out/host/linux-x86/bin/avbtool"
+          if [ "${{ inputs.sign_image }}" != "false" ]; then
+            test -x "$avbtool"
+          fi
+          rows=0
+          while IFS=$'\x1f' read -r profile variant basename sha stock_source stock_sha fingerprint platform_source platform_cpio_sha modules vermagic bootconfig_bytes stripped_avb_fstab; do
+            [ -n "$profile" ] || continue
+            rows=$((rows + 1))
+            image="${images_dir}/${basename}"
+            test -f "$image"
+            test "$(stat -c %s "$image")" -eq 67108864
+            test -f "${image}.sha256"
+            ( cd "$images_dir" && sha256sum --check --strict "${basename}.sha256" )
+            test "$(sha256sum "$image" | cut -d' ' -f1)" = "$sha"
+            python3 "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/vendor_boot_tool.py" info "$image"
+            verify_flags=()
+            if [ "$stripped_avb_fstab" = "1" ]; then
+              verify_flags+=(--strip-avb-fstab)
+            else
+              verify_flags+=(--no-strip-avb-fstab)
+            fi
+            python3 "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/vendor_boot_profiles.py" \
+              verify-image --profile "$profile" --variant "$variant" \
+              --image "$image" "${verify_flags[@]}"
+            if [ "$variant" = "ENABLED" ]; then
+              test "$stripped_avb_fstab" = "0"
+              verify_dir="$(mktemp -d)"
+              cp -f "$image" "$verify_dir/vendor_boot.img"
+              "$avbtool" verify_image --image "$verify_dir/vendor_boot.img"
+              rm -rf "$verify_dir"
+            else
+              test "$stripped_avb_fstab" = "1"
+            fi
+          done < <(python3 -c '
+          import csv, sys
+          cols = (
+              "profile", "variant", "image_basename", "image_sha256",
+              "stock_source", "stock_image_sha256", "stock_avb_fingerprint",
+              "platform_source", "platform_cpio_sha256", "module_count",
+              "module_vermagic", "bootconfig_bytes", "stripped_avb_fstab",
+          )
+          with open(sys.argv[1], newline="", encoding="utf-8") as fh:
+              for row in csv.DictReader(fh, delimiter="\t"):
+                  sys.stdout.write("\x1f".join(row[c] for c in cols) + "\n")
+          ' "$tsv")
+          test "$rows" -gt 0
+          # Cross-check the promised shape of the selected sign_image mode.
+          if [ "${{ inputs.sign_image }}" = "false" ]; then
+            if awk -F'\t' 'NR > 1 && ($2 != "DISABLED" || $13 != "1") { bad=1 } END { exit bad ? 1 : 0 }' "$tsv"; then
+              :
+            else
+              echo "::error::unsigned run produced a non-DISABLED or unstripped variant"
+              exit 1
+            fi
+          else
+            for p in $(awk -F'\t' 'NR > 1 {print $1}' "$tsv" | sort -u); do
+              awk -F'\t' -v p="$p" 'NR > 1 && $1 == p { if ($2 == "ENABLED" && $13 == "0") en=1; if ($2 == "DISABLED" && $13 == "1") dis=1 } END { exit !(en && dis) }' "$tsv" || {
+                echo "::error::profile ${p} is missing its AVB-ENABLED/AVB-DISABLED pair"
+                exit 1
+              }
+            done
+          fi
+
+      - name: Download rodin_vbpatch binary
+        uses: actions/download-artifact@v4
+        with:
+          name: rodin-vbpatch-aarch64
+          path: ${{ github.workspace }}/vbpatch-bin
+
+      - name: Build KernelFlasher ZIP
+        shell: bash
+        working-directory: ${{ env.FOX_TOP }}
+        run: |
+          set -euo pipefail
+          images_dir="out/target/product/rodin"
+          universal_img="${images_dir}/OrangeFox-rodin-Universal-AVB-DISABLED.img"
+          test -f "$universal_img"
+          test "$(stat -c %s "$universal_img")" -eq 67108864
+          test -f "$GITHUB_WORKSPACE/vbpatch-bin/rodin_vbpatch"
+
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          ak3_src="$work/AnyKernel3"
+          stage="$work/stage"
+          mkdir -p "$stage"
+
+          # Clone pinned osm0sis/AnyKernel3
+          git clone --filter=blob:none --no-checkout https://github.com/osm0sis/AnyKernel3.git "$ak3_src"
+          git -C "$ak3_src" checkout --detach 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+
+          cp -a "$ak3_src/META-INF" "$stage/"
+          cp -a "$ak3_src/tools" "$stage/"
+          cp -f "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/installer/anykernel.sh" "$stage/anykernel.sh"
+          chmod 755 "$stage/anykernel.sh"
+
+          cp -f "$GITHUB_WORKSPACE/vbpatch-bin/rodin_vbpatch" "$stage/tools/rodin_vbpatch"
+          chmod 755 "$stage/tools/rodin_vbpatch"
+
+          cp -f "$universal_img" "$stage/universal.img"
+
+          zip_name="OrangeFox-rodin-Universal-KernelFlasher.zip"
+          zip_path="${FOX_TOP}/${images_dir}/${zip_name}"
+          rm -f "$zip_path"
+          ( cd "$stage" && zip -r9 "$zip_path" META-INF tools anykernel.sh universal.img )
+          unzip -t "$zip_path" >/dev/null
+          python3 - "$zip_path" "$universal_img" <<'PY'
+          import hashlib, sys, zipfile
+          zpath, uimg = sys.argv[1], sys.argv[2]
+          required = (
+              "META-INF/com/google/android/update-binary",
+              "anykernel.sh",
+              "tools/ak3-core.sh",
+              "tools/rodin_vbpatch",
+              "universal.img",
+          )
+          with zipfile.ZipFile(zpath) as zf:
+              names = set(zf.namelist())
+              missing = [r for r in required if r not in names]
+              if missing:
+                  raise SystemExit(f"missing entries in ZIP: {missing}")
+              info = zf.getinfo("universal.img")
+              if info.file_size != 67108864:
+                  raise SystemExit(f"universal.img size={info.file_size}, expected 67108864")
+              z_sha = hashlib.sha256(zf.read("universal.img")).hexdigest()
+          with open(uimg, "rb") as fh:
+              u_sha = hashlib.sha256(fh.read()).hexdigest()
+          if z_sha != u_sha:
+              raise SystemExit(f"universal.img SHA mismatch inside ZIP: {z_sha} != {u_sha}")
+          print(f"ZIP contents verified OK (universal.img sha256={z_sha})")
+          PY
+          ( cd "$images_dir" && sha256sum "$zip_name" > "${zip_name}.sha256" )
+          cat "${images_dir}/${zip_name}.sha256" >> "${images_dir}/RODIN-ORANGEFOX-SHA256SUMS.txt"
+          ( cd "$images_dir" && sha256sum --check --strict RODIN-ORANGEFOX-SHA256SUMS.txt )
+          ls -lh "$zip_path"
+
+      - name: Collect the artifact
+        shell: bash
+        env:
+          RUNNER_LABEL: ${{ inputs.runner }}
+          DISK_LABEL: ${{ inputs.disk }}
+          BUILD_JOBS: ${{ inputs.build_jobs }}
+          PROFILES_SELECTION: ${{ inputs.profiles }}
+        run: |
+          set -euo pipefail
+          install -d "$GITHUB_WORKSPACE/artifacts"
+          cp -f "$FOX_TOP/out/target/product/rodin"/OrangeFox-rodin-*.img* \
+            "$GITHUB_WORKSPACE/artifacts/"
+          cp -f "$FOX_TOP/out/target/product/rodin"/OrangeFox-rodin-*.zip* \
+            "$GITHUB_WORKSPACE/artifacts/"
+          cp -f "$GITHUB_WORKSPACE/device-tree/tools/windows/rodin-flash-safety.bat" \
+                "$GITHUB_WORKSPACE/device-tree/tools/windows/rodin-flash-safety.ps1" \
+                "$GITHUB_WORKSPACE/artifacts/"
+          for f in \
+            RODIN-ORANGEFOX-SHA256SUMS.txt \
+            RODIN-ORANGEFOX-OUTPUTS.tsv \
+            RODIN-ORANGEFOX-BUILD.md
+          do
+            cp -f "$FOX_TOP/out/target/product/rodin/$f" "$GITHUB_WORKSPACE/artifacts/"
+          done
+          {
+            echo "OrangeFox R12.0 / fox_16.0 build for rodin"
+            echo "- device tree commit: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
+            echo "- manifest: ${MANIFEST_COMMIT}"
+            echo "- bootable/recovery: ${RECOVERY_COMMIT}"
+            echo "- system/core: ${SYSTEM_CORE_COMMIT}"
+            echo "- build/make: ${BUILD_MAKE_COMMIT}"
+            echo "- build/soong: ${BUILD_SOONG_COMMIT}"
+            echo "- vendor/twrp: ${VENDOR_TWRP_COMMIT}"
+            echo "- vendor/recovery: ${VENDOR_RECOVERY_COMMIT}"
+            echo "- runner: ${RUNNER_LABEL}"
+            echo "- persistent disk: ${DISK_LABEL}"
+            echo "- build jobs: ${BUILD_JOBS} (0 = auto)"
+            echo "- requested profiles: ${PROFILES_SELECTION}"
+            echo "- Halcyon baseline: 6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c"
+            echo "- run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo ""
+            echo "NOT APPROVED FOR FLASHING: CI success does not prove hardware boot,"
+            echo "FBE, touch, display, USB, Fastbootd or normal Android boot."
+            echo ""
+            echo "Product identity (from twrp_rodin.mk, recovery build properties only; NOT vendor_boot AVB identity):"
+            grep -E '^[[:space:]]*(BUILD_FINGERPRINT|PRIVATE_BUILD_DESC)[[:space:]]*:=' \
+              "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/twrp_rodin.mk" || true
+            echo ""
+            echo "Per-profile verified inputs and outputs (see RODIN-ORANGEFOX-BUILD.md):"
+            cat "$FOX_TOP/out/target/product/rodin/RODIN-ORANGEFOX-OUTPUTS.tsv"
+            echo ""
+            echo "The unified HyperOS profile (hos) covers HyperOS 3/4 Global and China"
+            echo "on Android 15 GKI 6.6 kernels using the 247-module OS4 baseline; AOSP16,"
+            echo "AOSP17 and Halcyon stay separate because their stock baselines and exact"
+            echo "kernel module releases differ. Halcyon matches the POCO/halcyon_rodin"
+            echo "Android 17 build and its 6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c modules."
+            echo "Every image keeps its own selected stock platform fragment, DTB/wrapper,"
+            echo "bootconfig and unsigned AVB hash footer copied from that profile's stock"
+            echo "baseline; only the recovery fragment is new. Keep a matching stock"
+            echo "vendor_boot rollback and agree one test first."
+            echo "Deliverables: Universal AVB-ENABLED/AVB-DISABLED .img (1,171 modules across"
+            echo "HyperOS/AOSP16/OSS16/AOSP17/OSS17/LineageOS 24/Halcyon) plus the AnyKernel3-style"
+            echo "OrangeFox-rodin-Universal-KernelFlasher.zip installer (repairs/injects OrangeFox"
+            echo "into your current vendor_boot while preserving your ROM/kernel platform modules,"
+            echo "DTB with usb-offload patched, bootconfig and cmdline, falling back to universal.img"
+            echo "if the combined ramdisk exceeds 62 MB). vbmeta verification must be disabled."
+            echo "This is an unofficial OrangeFox build for the POCO X7 Pro / Redmi Turbo 4."
+            echo "A pre-flash safety report is shown in OrangeFox (the rodinsafety action) and"
+            echo "logged to /sdcard/Fox/logs/rodin-safety.log; run rodin-flash-safety.bat on"
+            echo "Windows and drag the downloaded image or a recovery log folder onto it."
+            echo "The report shows SAFE/WARNING/UNSAFE and is NOT a literal 100% guarantee."
+          } > "$GITHUB_WORKSPACE/artifacts/build-info.md"
+
+      - name: Publish individual release assets (no archive)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: rodin-build-${{ github.run_number }}-${{ github.run_attempt }}
+          RELEASE_TITLE: OrangeFox rodin build ${{ github.run_number }} (attempt ${{ github.run_attempt }})
+          BUILD_INFO: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
+
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          title = os.environ["RELEASE_TITLE"]
+          artifacts = Path(os.environ["GITHUB_WORKSPACE"]) / "artifacts"
+          api = f"https://api.github.com/repos/{repo}"
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          body = (artifacts / "build-info.md").read_text(encoding="utf-8")
+          create = urllib.request.Request(
+              f"{api}/releases",
+              data=json.dumps({
+                  "tag_name": tag,
+                  "target_commitish": os.environ["GITHUB_SHA"],
+                  "name": title,
+                  "body": body,
+                  "draft": False,
+                  "prerelease": False,
+                  "make_latest": "true",
+              }).encode("utf-8"),
+              headers={**headers, "Content-Type": "application/json"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(create, timeout=120) as resp:
+                  release = json.load(resp)
+          except urllib.error.HTTPError as exc:
+              err_body = exc.read().decode("utf-8", errors="replace")
+              raise SystemExit(f"release create failed: HTTP {exc.code}: {err_body}")
+          upload_url = release["upload_url"].split("{", 1)[0]
+
+          files = []
+          for pattern in ("OrangeFox-rodin-*.img",
+                          "OrangeFox-rodin-*.img.sha256",
+                          "OrangeFox-rodin-*.zip",
+                          "OrangeFox-rodin-*.zip.sha256"):
+              files.extend(sorted(artifacts.glob(pattern)))
+          for name in ("RODIN-ORANGEFOX-SHA256SUMS.txt",
+                       "RODIN-ORANGEFOX-OUTPUTS.tsv",
+                       "RODIN-ORANGEFOX-BUILD.md",
+                       "build-info.md",
+                       "rodin-flash-safety.bat",
+                       "rodin-flash-safety.ps1"):
+              files.append(artifacts / name)
+          if not any(p.suffix == ".img" for p in files):
+              raise SystemExit("no image files found for the release")
+          for path in files:
+              data = path.read_bytes()
+              req = urllib.request.Request(
+                  f"{upload_url}?name={urllib.parse.quote(path.name)}",
+                  data=data,
+                  headers={
+                      **headers,
+                      "Content-Type": "application/octet-stream",
+                      "Content-Length": str(len(data)),
+                  },
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=600) as resp:
+                  if resp.status not in (200, 201):
+                      raise SystemExit(f"upload failed for {path.name}: HTTP {resp.status}")
+              print(f"published {path.name} ({len(data)} bytes)")
+          print(release["html_url"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(f"### Release assets: {release['html_url']}\n\n")
+              for path in files:
+                  summary.write(f"- {path.name}\n")
+          PY
+
+      - name: Upload the packer work directory
+        if: ${{ inputs.keep_work }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangefox-rodin-work-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ofox-work
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangefox-rodin-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            orangefox-build.log
+            OrangeFox/out/logs
+            device-tree/tools/windows/rodin-flash-safety.bat
+            device-tree/tools/windows/rodin-flash-safety.ps1
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Save compiler cache
+        if: ${{ !cancelled() && !inputs.repack_only && steps.ccache_restore.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: orangefox-rodin-ccache-${{ runner.os }}-fox_16.0-${{ hashFiles('device-tree/device/xiaomi/rodin/**', 'device-tree/.github/workflows/orangefox-build.yml') }}

@@ -1,0 +1,127 @@
+# Recovery init orchestration for Xiaomi rodin (MediaTek MT6899).
+#
+# Sets up mountpoints, odm touch library/config symlinks, USB ConfigFS,
+# deterministic crypto/touch/SE service startup before `boot`, delayed haptics,
+# and bounded late diagnostics once recovery has started.
+
+import /init.recovery.rodin-modules.rc
+import /init.recovery.mitee.rc
+
+on early-init
+    write /sys/fs/selinux/enforce 0
+    setprop vendor.rodin.touch.ready 0
+    setprop vendor.rodin.haptics.ready 0
+    mkdir /data 0771 system system
+    mkdir /metadata 0771 system system
+    mkdir /mnt/vendor 0755 root system
+    mkdir /mnt/vendor/persist 0771 root system
+    mkdir /mnt/vendor/nvdata 0771 root system
+    mkdir /mnt/vendor/nvcfg 0771 root system
+    mkdir /mnt/vendor/protect_f 0771 root system
+    mkdir /mnt/vendor/protect_s 0771 root system
+    mkdir /mnt/vendor/mi_ext 0755 root system
+
+    # Expose touch libraries, THP configs (Goodix + FocalTech), and touch JSONs
+    # where vendor.xiaomi.hw.touchfeature resolves /odm/{lib64,firmware,etc} ->
+    # /vendor/odm/{lib64,firmware,etc}.
+    mkdir /vendor/odm 0755 root root
+    mkdir /vendor/odm/lib64 0755 root root
+    mkdir /vendor/odm/firmware 0755 root root
+    mkdir /vendor/odm/etc 0755 root root
+    mkdir /vendor/odm/etc/touch 0755 root root
+    symlink /system/lib64/rodin-touch/libtouchreport.so /vendor/odm/lib64/libtouchreport.so
+    symlink /system/lib64/rodin-touch/libtouchreport_alg_goodix.so /vendor/odm/lib64/libtouchreport_alg_goodix.so
+    symlink /system/lib64/rodin-touch/libtouchreport_alg_fts.so /vendor/odm/lib64/libtouchreport_alg_fts.so
+    symlink /system/lib64/rodin-touch/libtouchreport_hal.so /vendor/odm/lib64/libtouchreport_hal.so
+    symlink /system/lib64/rodin-touch/libtouchreport_sensor.so /vendor/odm/lib64/libtouchreport_sensor.so
+    symlink /system/lib64/rodin-touch/libtensorflowlite_touch_c.so /vendor/odm/lib64/libtensorflowlite_touch_c.so
+    symlink /system/etc/rodin-touch/rodin_fts_thp_config.ini /vendor/odm/firmware/rodin_fts_thp_config.ini
+    symlink /system/etc/rodin-touch/rodin_gtp_thp_config.ini /vendor/odm/firmware/rodin_gtp_thp_config.ini
+    symlink /system/etc/rodin-touch/rodin_gtp_thp_config_vendor.ini /vendor/odm/firmware/rodin_gtp_thp_config_vendor.ini
+    symlink /system/etc/rodin-touch/dynamicrate.json /vendor/odm/etc/touch/dynamicrate.json
+    symlink /system/etc/rodin-touch/gameturbotool-control.json /vendor/odm/etc/touch/gameturbotool-control.json
+    symlink /system/etc/rodin-touch/gameturbotool.json /vendor/odm/etc/touch/gameturbotool.json
+
+# Override fox_16.0's init.recovery.logd.rc to also create the /dev/socket/logd
+# control socket needed by Android 16 logd CommandListener after DropPrivs().
+service logd /system/bin/logd
+    override
+    class core
+    socket logd stream 0666 root root
+    socket logdr seqpacket 0666 root root
+    socket logdw dgram+passcred 0222 root root
+    file /proc/kmsg r
+    file /dev/kmsg w
+    user root
+    group root
+    capabilities SYSLOG AUDIT_CONTROL SETGID SETUID
+    seclabel u:r:logd:s0
+
+# MediaTek AIDL BootControl HAL preserved from the stock platform ramdisk
+# together with libmtk_bsg.so and vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml.
+# Must be running before recovery mounts /data: vold's MetadataCrypt -> Checkpoint
+# path calls BootControlClient::WaitForService(), which blocks indefinitely if
+# IBootControl/default is declared in VINTF without an active provider.
+service rodin_boot_hal /system/bin/hw/android.hardware.boot-service.mtk_recovery
+    disabled
+    class early_hal
+    user root
+    group root system
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64
+    seclabel u:r:recovery:s0
+    interface aidl android.hardware.boot.IBootControl/default
+
+on init
+    setprop sys.usb.ffs.aio_compat 1
+    # Let the platform recovery init.rc own ConfigFS/FunctionFS gadget setup.
+    # Must be set here: the platform early-init action resets it to 0.
+    setprop sys.usb.configfs 1
+    setprop sys.usb.controller "11201000.usb0"
+
+# `exec_start` oneshot services block the init action queue, so `boot` (and
+# recovery, which runs in the default class) cannot start until this sequence
+# finishes or its bounded waits expire. Property triggers only become enabled
+# after `boot`, so they cannot gate recovery startup; drive every required
+# service explicitly here instead.
+on early-boot
+    # 0. Start MediaTek AIDL BootControl HAL early so vold checkpoint queries
+    #    and A/B slot operations resolve IBootControl/default without blocking.
+    start rodin_boot_hal
+
+    # 1. tee-supplicant starts on `fs`; confirm it is stable, then bring up
+    #    KeyMint and Gatekeeper before keystore2 needs KeyMint.
+    exec_start rodin_tee_wait
+    start rodin_keymint_mitee
+    start rodin_gatekeeper_mitee
+
+    # 2. Load touch/SE kernel modules, wait for the SE char devices, and only
+    #    then apply permissions and start Secure Element + NXP Weaver.
+    exec_start rodin_recovery_modules
+    exec_start rodin_se_nodes_wait
+    chmod 0660 /dev/nq-nci
+    chmod 0660 /dev/p73
+    chown nfc nfc /dev/nq-nci
+    chown system secure_element /dev/p73
+    start rodin_secure_element
+    start rodin_weaver_nxp
+
+    # 3. Touch and haptics have no crypto ordering requirement, but keep the
+    #    existing wait-then-load-haptics order deterministic.
+    chmod 0666 /dev/xiaomi-touch
+    start rodin_touchfeature
+    exec_start rodin_touch_wait
+    exec_start rodin_haptics_loader
+
+    # 4. Confirm KeyMint/Gatekeeper are stable, restart keystore2 so its
+    #    single-attempt KeyMint lookup sees the live service, and wait (bounded)
+    #    for keystore2's successful-registration log marker before `boot`.
+    exec_start rodin_keymint_wait
+    restart keystore2
+    exec_start rodin_crypto_ready_wait
+
+on boot
+    mkdir /tmp 0777 root root
+    mkdir /cache 0771 system cache
+    # Run asynchronously (oneshot, non-`exec_start`): wait briefly, then write
+    # a bounded snapshot of crypto/keystore/VINTF/init state for hang triage.
+    start rodin_late_diag

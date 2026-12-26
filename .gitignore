@@ -1,0 +1,12 @@
+# Build output
+out/
+.ccache/
+*.log
+
+# Temporary files
+/tmp-verify/
+__pycache__/
+*.pyc
+.pytest_cache/
+.collect-cache/
+/vendor_boot.img

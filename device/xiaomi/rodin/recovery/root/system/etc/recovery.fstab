@@ -1,0 +1,102 @@
+# Recovery fstab for rodin (MT6899).
+# Format is the AOSP/MediaTek fstab, which TWRP/PBRP 12.1+ parses directly.
+# Contents follow the stock vendor fstab for this board
+# (vendor/mediatek/proprietary/hardware/fstab/mt6899/fstab.in.mt6899) with the
+# recovery-specific adjustments that are known to work on this device.
+#
+# Logical (dynamic) partitions are declared without a device node: fs_mgr
+# resolves them through the super partition and the `logical` flag.
+
+system         /system          erofs  ro  wait,slotselect,avb=vbmeta_system,logical,first_stage_mount
+system         /system          ext4   ro  wait,slotselect,avb=vbmeta_system,logical,first_stage_mount
+system_ext     /system_ext      erofs  ro  wait,slotselect,avb=vbmeta_system,logical,first_stage_mount
+system_ext     /system_ext      ext4   ro  wait,slotselect,avb=vbmeta_system,logical,first_stage_mount
+product        /product         erofs  ro  wait,slotselect,avb,logical,first_stage_mount
+product        /product         ext4   ro  wait,slotselect,avb,logical,first_stage_mount
+vendor         /vendor          erofs  ro  wait,slotselect,avb,logical,first_stage_mount
+vendor         /vendor          ext4   ro  wait,slotselect,avb,logical,first_stage_mount
+odm            /odm             erofs  ro  wait,slotselect,avb,logical,first_stage_mount
+odm            /odm             ext4   ro  wait,slotselect,avb,logical,first_stage_mount
+vendor_dlkm    /vendor_dlkm     erofs  ro  wait,slotselect,avb,logical,first_stage_mount
+vendor_dlkm    /vendor_dlkm     ext4   ro  wait,slotselect,avb,logical,first_stage_mount
+odm_dlkm       /odm_dlkm        erofs  ro  wait,slotselect,avb,logical,first_stage_mount
+odm_dlkm       /odm_dlkm        ext4   ro  wait,slotselect,avb,logical,first_stage_mount
+system_dlkm    /system_dlkm     erofs  ro  wait,slotselect,avb,logical,first_stage_mount
+system_dlkm    /system_dlkm     ext4   ro  wait,slotselect,avb,logical,first_stage_mount
+mi_ext         /mi_ext          erofs  ro  wait,slotselect,avb=vbmeta,logical,first_stage_mount,nofail
+mi_ext         /mi_ext          ext4   ro  wait,slotselect,avb=vbmeta,logical,first_stage_mount,nofail
+
+# Physical data / metadata partitions.
+/dev/block/by-name/metadata    /metadata   f2fs  noatime,nosuid,nodev,discard  wait,check,formattable,first_stage_mount
+/dev/block/by-name/userdata    /data       f2fs  noatime,nosuid,nodev,discard,noflush_merge,fsync_mode=nobarrier,reserve_root=134217,resgid=1065,gc_merge,atgc,age_extent_cache,inlinecrypt  wait,check,quota,formattable,latemount,resize,reservedsize=128m,checkpoint=fs,fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized,keydirectory=/metadata/vold/metadata_encryption,fsverity
+
+# Recovery uses the rescue partition as /cache on this board.
+/dev/block/by-name/rescue      /cache      ext4  noatime,nosuid,nodev,noauto_da_alloc,discard  wait,check,formattable
+
+# Vendor small partitions that OrangeFox exposes for backup/restore/repair.
+/dev/block/by-name/protect1    /mnt/vendor/protect_f  ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
+/dev/block/by-name/protect2    /mnt/vendor/protect_s  ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
+/dev/block/by-name/nvdata      /mnt/vendor/nvdata     ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
+/dev/block/by-name/nvcfg       /mnt/vendor/nvcfg      ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
+/dev/block/by-name/persist     /mnt/vendor/persist    ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
+
+# Removable USB-OTG storage is configured via /usb_otg in twrp.flags.
+
+# Flashable partitions (all present on rodin's by-name map).
+/dev/block/by-name/boot            /boot            emmc  defaults  first_stage_mount,nofail,slotselect
+/dev/block/by-name/init_boot       /init_boot       emmc  defaults  defaults
+/dev/block/by-name/vendor_boot     /vendor_boot     emmc  defaults  defaults
+/dev/block/by-name/dtbo            /dtbo            emmc  defaults  defaults
+/dev/block/by-name/odmdtbo         /odmdtbo         emmc  defaults  defaults
+/dev/block/by-name/vbmeta          /vbmeta          emmc  defaults  defaults
+/dev/block/by-name/vbmeta_system   /vbmeta_system   emmc  defaults  first_stage_mount,nofail,slotselect,avb=vbmeta
+/dev/block/by-name/vbmeta_vendor   /vbmeta_vendor   emmc  defaults  first_stage_mount,nofail,slotselect
+/dev/block/by-name/logo            /logo            emmc  defaults  defaults
+/dev/block/by-name/misc            /misc            emmc  defaults  defaults
+/dev/block/by-name/seccfg          /seccfg          emmc  defaults  defaults
+/dev/block/by-name/expdb           /expdb           emmc  defaults  defaults
+
+# Firmware, TEE and bootloader partitions. Transcribed from the stock recovery
+# fstab that ships inside this device's vendor_boot, so PBRP can back up and
+# reflash them instead of hiding them.
+/dev/block/by-name/md_sec          /mnt/vendor/md_sec  ext4  noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc  wait,check,formattable
+/dev/block/by-name/frp             /persistent         emmc  defaults  defaults
+/dev/block/by-name/nvram           /nvram              emmc  defaults  defaults
+/dev/block/by-name/proinfo         /proinfo            emmc  defaults  defaults
+/dev/block/by-name/lk1             /lk1                emmc  defaults  defaults
+/dev/block/by-name/bootloader2     /bootloader2        emmc  defaults  defaults
+/dev/block/by-name/para            /para               emmc  defaults  defaults
+/dev/block/by-name/tee1            /tee1               emmc  defaults  defaults
+/dev/block/by-name/tee2            /tee2               emmc  defaults  defaults
+/dev/block/by-name/scp1            /scp1               emmc  defaults  defaults
+/dev/block/by-name/scp2            /scp2               emmc  defaults  defaults
+/dev/block/by-name/sspm1           /sspm1              emmc  defaults  defaults
+/dev/block/by-name/sspm2           /sspm2              emmc  defaults  defaults
+/dev/block/by-name/dpm1            /dpm1               emmc  defaults  defaults
+/dev/block/by-name/dpm2            /dpm2               emmc  defaults  defaults
+/dev/block/by-name/mcupm1          /mcupm1             emmc  defaults  defaults
+/dev/block/by-name/mcupm2          /mcupm2             emmc  defaults  defaults
+/dev/block/by-name/modem           /modem              emmc  defaults  defaults
+/dev/block/by-name/md1dsp          /md1dsp             emmc  defaults  defaults
+/dev/block/by-name/md1arm7         /md1arm7            emmc  defaults  defaults
+/dev/block/by-name/md3img          /md3img             emmc  defaults  defaults
+/dev/block/by-name/gz1             /gz1                emmc  defaults  defaults
+/dev/block/by-name/gz2             /gz2                emmc  defaults  defaults
+/dev/block/by-name/ccu             /ccu                emmc  defaults  defaults
+/dev/block/by-name/vcp             /vcp                emmc  defaults  defaults
+/dev/block/by-name/gpueb           /gpueb              emmc  defaults  defaults
+/dev/block/by-name/mcf_ota         /mcf_ota            emmc  defaults  defaults
+/dev/block/by-name/mvpu_algo1      /mvpu_algo1         emmc  defaults  defaults
+/dev/block/by-name/mvpu_algo2      /mvpu_algo2         emmc  defaults  defaults
+/dev/block/by-name/apusys1         /apusys1            emmc  defaults  defaults
+/dev/block/by-name/apusys2         /apusys2            emmc  defaults  defaults
+/dev/block/by-name/spmfw           /spmfw              emmc  defaults  defaults
+/dev/block/by-name/audio_dsp       /audio_dsp          emmc  defaults  defaults
+/dev/block/by-name/pi_img          /pi_img             emmc  defaults  defaults
+/dev/block/by-name/boot_para       /boot_para          emmc  defaults  defaults
+/dev/block/by-name/connsys_wifi    /connsys_wifi       emmc  defaults  defaults
+/dev/block/by-name/connsys_bt      /connsys_bt         emmc  defaults  defaults
+/dev/block/by-name/otp             /otp                emmc  defaults  defaults
+
+# The stock first-stage table uses the same content but the name fstab.emmc;
+# both names are shipped so init finds one whichever ro.hardware resolves to.

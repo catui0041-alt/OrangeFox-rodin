@@ -1,0 +1,157 @@
+{
+  "schema": 1,
+  "note": "Firmware vendor_boot profiles for rodin: universal (all-in-one HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS + LineageOS 24 + Halcyon across GKI 6.6.77-6.6.143+), one unified HyperOS profile (hos), separate aosp16 and aosp17 profiles, and a dedicated halcyon profile for the POCO/halcyon_rodin Android 17 build with kernel 6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c (10 images total with AVB-ENABLED and AVB-DISABLED). Every profile pins the exact stock vendor_boot.img (SHA-256) used as its AVB/header/rollback baseline, module count/vermagic, and stock AVB footer fingerprint. The universal profile additionally pins its rexprjkt OSS and LineageOS 24 module-source CPIO archives and reuses the pinned halcyon platform CPIO. Never substitute another profile's files. file_tag is the short token embedded in OrangeFox-rodin-<file_tag>-AVB-<variant>.img.",
+  "shared_dtb": {
+    "path": "prebuilt/dtb/mt6899-rodin.dtb.mtk-wrapped",
+    "sha256": "3417cb52607069aa942da6d7d323886cd753d2ea181783d0c05f1f12861d9cc6",
+    "size": 444905
+  },
+  "module_sources": {
+    "oss16": {
+      "title": "rexprjkt OSS 16.2 (GKI 6.6.89) kernel modules",
+      "upstream_repo": "https://github.com/rexprjkt/android_device_xiaomi_rodin-kernel",
+      "upstream_branch": "16.2",
+      "upstream_commit": "17d7bffec95081d364b9f09ef33bbbb3d42bf3ce",
+      "platform": "prebuilt/profiles/oss16/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "31740002cc6bc0d5eccebef6515038437ca9db1e0daf5ee02e5655045ff58b1e",
+      "module_count": 248,
+      "module_vermagic": "6.6.89-android15-8-g03fb7c87b0b5-4k"
+    },
+    "oss17": {
+      "title": "rexprjkt OSS 17.0 (GKI 6.6.143) kernel modules",
+      "upstream_repo": "https://github.com/rexprjkt/android_device_xiaomi_rodin-kernel",
+      "upstream_branch": "17.0",
+      "upstream_commit": "d9a2b6ed1844d40ea73392aafaa917f1c34005d2",
+      "platform": "prebuilt/profiles/oss17/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "18e847a147ce8a864bb2040d8a4713f58c926651cb26bc2448eb8b01c76e7f19",
+      "module_count": 225,
+      "module_vermagic": "6.6.143-android15-8-ge6c23f621ca6-4k"
+    },
+    "lineage24": {
+      "title": "LineageOS 24.0 (GKI 6.6.143) kernel modules",
+      "source_description": "Unofficial LineageOS 24.0 rodin vendor_boot (2026-12-19 build, kernel 6.6.143-android15-8-ge73c6b29af13-4k)",
+      "source_vendor_boot_sha256": "628f682b0c348b63096d3cd2b063789dadea478a5faa344393f357f0d67eb85d",
+      "platform": "prebuilt/profiles/lineage24/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "a4b34cac5d148f37309defad81b007566fcb587980ccd6ea2c95f99abe34c15d",
+      "module_count": 225,
+      "module_vermagic": "6.6.143-android15-8-ge73c6b29af13-4k"
+    }
+  },
+  "legacy_hos_baselines": [
+    {
+      "id": "os3_global",
+      "stock_image_sha256": "d69219243c3a779b4d8520326bf5ca9548aced2b8b2005d6f45d873c9aa85f60",
+      "platform_cpio_sha256": "f10037083cb6fa3ee76c795a3dff33b6fcd64bb61cc293c4e8b9aad887f2403b",
+      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS3.0.302.0.WOJMIXM:user/release-keys"
+    }
+  ],
+  "profiles": {
+    "universal": {
+      "title": "Universal All-in-One (HyperOS + AOSP 16/17 + rexprjkt OSS + LineageOS 24 + Halcyon)",
+      "os": "Universal",
+      "os_version": "HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS + LineageOS 24 + Halcyon (GKI 6.6.77–6.6.143+)",
+      "region": "universal",
+      "kind": "universal",
+      "file_tag": "Universal",
+      "stock_image": "prebuilt/profiles/os4_global/vendor_boot_stock.img.zst",
+      "stock_image_encoding": "zstd",
+      "stock_image_sha256": "f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd",
+      "stock_image_size": 67108864,
+      "source_profiles": [
+        "hos",
+        "aosp16",
+        "aosp17",
+        "halcyon"
+      ],
+      "module_sources": [
+        "oss16",
+        "oss17",
+        "lineage24"
+      ],
+      "module_count": 1171,
+      "module_vermagic": null,
+      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys"
+    },
+    "hos": {
+      "title": "HyperOS Unified (Global/CN, OS3/OS4, GKI 6.6)",
+      "os": "HyperOS",
+      "os_version": "OS4.0.2.0.XOJMIXM (Unified HyperOS 3/4 Global & CN)",
+      "region": "unified",
+      "kind": "hos",
+      "stock_image": "prebuilt/profiles/os4_global/vendor_boot_stock.img.zst",
+      "stock_image_encoding": "zstd",
+      "stock_image_sha256": "f751a3fd8907de860ecb0921f534b7f01fd99ec1e7c99a050a323e2e8c6f03bd",
+      "stock_image_size": 67108864,
+      "platform": "prebuilt/profiles/os4_global/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "4d4269ce018c1da12d082453c0fe52391d70ccb05326ad88cddf5eda9baf3a69",
+      "module_count": 247,
+      "module_vermagic": "6.6.118-android15-8-gb0395fa07b32-4k",
+      "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys",
+      "file_tag": "HyperOS"
+    },
+    "aosp16": {
+      "title": "AOSP 16 (Lunaris 3.14)",
+      "os": "AOSP",
+      "os_version": "Android 16 (Lunaris-AOSP-3.14-20261209)",
+      "region": "aosp",
+      "kind": "aosp",
+      "file_tag": "AOSP16",
+      "stock_image": "prebuilt/profiles/aosp16/vendor_boot_stock.img.zst",
+      "stock_image_encoding": "zstd",
+      "stock_image_sha256": "034e82bac386d20236956d31f3bbde13dc119590b0f75bf1f42a7d5395c8bb0f",
+      "stock_image_size": 67108864,
+      "platform": "prebuilt/profiles/aosp16/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "e059d749c2aa71b42c1ce3ea852ee80ef521859f572fdf53c7cec6ffd15c8240",
+      "bootconfig": "prebuilt/profiles/aosp16/bootconfig",
+      "module_count": 247,
+      "module_vermagic": "6.6.118-android15-8-gb0395fa07b32-4k",
+      "avb_fingerprint": "Xiaomi/lineage_rodin/rodin:16/BP4A.251205.006/eng.androi:user/release-keys"
+    },
+    "aosp17": {
+      "title": "AOSP 17 (PixelOS 17.0)",
+      "os": "AOSP",
+      "os_version": "Android 17 (PixelOS_rodin-17.0-20261123)",
+      "region": "aosp",
+      "kind": "aosp",
+      "file_tag": "AOSP17",
+      "stock_image": "prebuilt/profiles/aosp17/vendor_boot_stock.img.zst",
+      "stock_image_encoding": "zstd",
+      "stock_image_sha256": "157ff359628faaa85b40bbea7d3a636bcb6464fe503d275c4d526e42ec48dd65",
+      "stock_image_size": 67108864,
+      "platform": "prebuilt/profiles/aosp17/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "85edbb110949851d1c8127dc88657ca65c948a3cf7325ba14098c99c9aec8670",
+      "bootconfig": "prebuilt/profiles/aosp17/bootconfig",
+      "module_count": 226,
+      "module_vermagic": null,
+      "avb_fingerprint": "POCO/custom_rodin/rodin:17/CP2A.260605.016/eng.naokos:userdebug/release-keys"
+    },
+    "halcyon": {
+      "title": "Halcyon (kana-vane-hota 6.6.143)",
+      "os": "Halcyon",
+      "os_version": "Android 17 (CP2A.260605.016, 6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c)",
+      "region": "custom",
+      "kind": "aosp",
+      "file_tag": "Halcyon",
+      "stock_image": "prebuilt/profiles/halcyon/vendor_boot_stock.img.zst",
+      "stock_image_encoding": "zstd",
+      "stock_image_sha256": "2474dd13d56cfa5c2803852108a130fae999d4f9990ce7253eb31b226bc37c83",
+      "stock_image_size": 67108864,
+      "platform": "prebuilt/profiles/halcyon/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "d3a7641a2ec517018b4e2daf4cdc629009e989a861b474dc219c02cf28d959fc",
+      "bootconfig": "prebuilt/profiles/halcyon/bootconfig",
+      "module_count": 225,
+      "module_vermagic": "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c",
+      "boot_image_sha256": "31b138ee67b35991d7f28564d09f8d05c6211cb104255de7f42a0833fd897221",
+      "boot_image_size": 67108864,
+      "boot_kernel_vermagic": "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c",
+      "avb_fingerprint": "POCO/halcyon_rodin/rodin:17/CP2A.260605.016/eng.buxx:userdebug/release-keys"
+    }
+  }
+}

@@ -1,0 +1,89 @@
+# MiTEE KeyMint, Gatekeeper, Secure Element, and NXP Weaver services for rodin
+# recovery (OrangeFox fox_16.0 / Android 16).
+#
+# All HAL services remain disabled until /mnt/vendor/persist and device node
+# permissions are prepared on `fs` and tee-supplicant reaches running state.
+# init.recovery.mt6899.rc starts them deterministically in `on early-boot`
+# (property triggers only fire after `boot`, too late for keystore2's
+# single-shot KeyMint lookup and recovery's mandatory keystore2 wait).
+
+service rodin_tee_supplicant /vendor/bin/tee-supplicant
+    disabled
+    class core
+    user system
+    group system secure_element nfc
+    capabilities SYS_RAWIO
+    setenv LD_LIBRARY_PATH /vendor/lib64:/system/lib64
+    seclabel u:r:recovery:s0
+
+service rodin_keymint_mitee /vendor/bin/hw/android.hardware.security.keymint@3.0-service.mitee
+    disabled
+    class early_hal
+    user system
+    group system drmrpc
+    setenv LD_LIBRARY_PATH /vendor/lib64:/system/lib64
+    seclabel u:r:recovery:s0
+
+service rodin_gatekeeper_mitee /vendor/bin/hw/android.hardware.gatekeeper-service.mitee
+    disabled
+    class hal
+    user system
+    group system
+    setenv LD_LIBRARY_PATH /vendor/lib64:/system/lib64
+    seclabel u:r:recovery:s0
+
+service rodin_secure_element /vendor/bin/hw/vendor.xiaomi.hardware.secure_element-service
+    disabled
+    class hal
+    user system
+    group system secure_element nfc
+    setenv LD_LIBRARY_PATH /vendor/lib64:/system/lib64
+    seclabel u:r:recovery:s0
+
+service rodin_weaver_nxp /vendor/bin/hw/android.hardware.weaver-service.nxp
+    disabled
+    class hal
+    user 2902
+    group system drmrpc
+    capabilities WAKE_ALARM
+    setenv LD_LIBRARY_PATH /vendor/lib64:/system/lib64
+    seclabel u:r:recovery:s0
+
+on fs
+    mkdir /mnt/vendor/persist 0755 root root
+    mount ext4 /dev/block/by-name/persist /mnt/vendor/persist ro noatime nosuid nodev wait noload
+    chmod 0666 /dev/kmsg
+    chmod 0660 /dev/tee0
+    chmod 0660 /dev/teepriv0
+    chmod 0660 /dev/rpmb0
+    chmod 0660 /dev/mmcblk0rpmb
+    chmod 0660 /dev/0:0:0:49476
+    chmod 0660 /dev/ufs-bsg0
+    chmod 0660 /dev/nq-nci
+    chmod 0660 /dev/p73
+    chown system system /dev/tee0
+    chown system system /dev/teepriv0
+    chown system system /dev/rpmb0
+    chown system system /dev/mmcblk0rpmb
+    chown system system /dev/0:0:0:49476
+    chown system system /dev/ufs-bsg0
+    chown nfc nfc /dev/nq-nci
+    chown system secure_element /dev/p73
+    setprop vendor.teefs_state ready
+    setprop ro.hardware.gatekeeper mitee
+    start rodin_tee_supplicant
+
+# KeyMint, Gatekeeper, Secure Element, and Weaver starts are driven explicitly
+# from init.recovery.mt6899.rc during `on early-boot`, after tee-supplicant is
+# running and after nxp_i2c.ko + p73.ko have created /dev/nq-nci and /dev/p73.
+
+# Release crypto daemons and /mnt/vendor/persist once all users are decrypted.
+on property:twrp.all.users.decrypted=true
+    stop keystore2
+    stop rodin_weaver_nxp
+    stop se_omapi
+    stop rodin_secure_element
+    stop rodin_gatekeeper_mitee
+    stop rodin_keymint_mitee
+    stop rodin_tee_supplicant
+    umount /mnt/vendor/persist

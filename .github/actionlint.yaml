@@ -1,0 +1,8 @@
+# actionlint does not know Avrea's runner labels. Keep this list in sync with
+# the runner choices in .github/workflows/orangefox-build.yml.
+self-hosted-runner:
+  labels:
+    - avrea-ubuntu-24.04-8-vcpu
+    - avrea-ubuntu-24.04-16-vcpu
+    - avrea-ubuntu-24.04-32-vcpu
+    - avrea-disk-ofox-200gb

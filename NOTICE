@@ -1,0 +1,17 @@
+OrangeFox Recovery device tree for POCO X7 Pro / Redmi Turbo 4 (rodin)
+Copyright 2026 nader295 and contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this repository except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Third-party components retain their respective licenses:
+
+- device/xiaomi/rodin/prebuilt/ and device/xiaomi/rodin/proprietary/ contain
+  firmware images, device-tree blobs and vendor libraries from Xiaomi and
+  MediaTek, included strictly for building recovery for rodin.
+- OrangeFox Recovery, Team Win Recovery Project (TWRP), and AOSP components
+  remain under their respective licenses.
+- Files carrying an explicit SPDX-License-Identifier follow that header.

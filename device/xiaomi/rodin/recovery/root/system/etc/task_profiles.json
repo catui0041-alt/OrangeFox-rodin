@@ -1,0 +1,89 @@
+{
+  "Attributes": [],
+  "Profiles": [
+    {
+      "Name": "TimerSlackNormal",
+      "Actions": []
+    },
+    {
+      "Name": "TimerSlackHigh",
+      "Actions": []
+    },
+    {
+      "Name": "HighEnergySaving",
+      "Actions": []
+    },
+    {
+      "Name": "HighPerformance",
+      "Actions": []
+    },
+    {
+      "Name": "LowIoPriority",
+      "Actions": []
+    },
+    {
+      "Name": "HighIoPriority",
+      "Actions": []
+    },
+    {
+      "Name": "ServiceCapacityLow",
+      "Actions": []
+    },
+    {
+      "Name": "SCHED_SP_DEFAULT",
+      "Actions": []
+    },
+    {
+      "Name": "SCHED_SP_BACKGROUND",
+      "Actions": []
+    },
+    {
+      "Name": "SCHED_SP_FOREGROUND",
+      "Actions": []
+    },
+    {
+      "Name": "SCHED_SP_FOREGROUND_WINDOW",
+      "Actions": []
+    },
+    {
+      "Name": "SCHED_SP_TOP_APP",
+      "Actions": []
+    },
+    {
+      "Name": "SCHED_SP_SYSTEM",
+      "Actions": []
+    },
+    {
+      "Name": "SCHED_SP_RT_APP",
+      "Actions": []
+    },
+    {
+      "Name": "CPUSET_SP_DEFAULT",
+      "Actions": []
+    },
+    {
+      "Name": "CPUSET_SP_BACKGROUND",
+      "Actions": []
+    },
+    {
+      "Name": "CPUSET_SP_FOREGROUND",
+      "Actions": []
+    },
+    {
+      "Name": "CPUSET_SP_FOREGROUND_WINDOW",
+      "Actions": []
+    },
+    {
+      "Name": "CPUSET_SP_TOP_APP",
+      "Actions": []
+    },
+    {
+      "Name": "CPUSET_SP_SYSTEM",
+      "Actions": []
+    },
+    {
+      "Name": "CPUSET_SP_RESTRICTED",
+      "Actions": []
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+# USB controller setup for Xiaomi rodin (MediaTek MT6899 / 11201000.usb0).
+#
+# The platform OrangeFox recovery init.rc owns the ConfigFS gadget and
+# FunctionFS adb/fastboot setup (same model as stock recovery and the
+# woshimaniubi8 rodin reference tree). This device rc only selects the MTK UDC
+# and exposes early ADB: creating a second gadget or duplicating the platform
+# `on property:sys.usb.*` gadget transitions causes File exists / Device or
+# resource busy races and leaves ADB unbound.
+#
+# `sys.usb.configfs 1` is set from init.recovery.mt6899.rc's `on init` (not
+# `early-init`, which the platform's own action resets to 0 before `fs`).
+
+on init
+    setprop sys.usb.ffs.aio_compat 1
+    setprop sys.usb.controller "11201000.usb0"
+
+on early-boot
+    # Platform property triggers can be deferred until `boot`. Start adbd and
+    # bind the already platform-created gadget during early-boot so ADB is
+    # reachable before recovery/crypto startup can fail. rodin_usb_early only
+    # arms the UDC role and binds the existing gadget; it never creates or
+    # rewrites a second ConfigFS gadget.
+    start adbd
+    exec_start rodin_usb_early
+
+on property:init.svc.adbd=stopped
+    setprop sys.usb.ffs.ready 0
