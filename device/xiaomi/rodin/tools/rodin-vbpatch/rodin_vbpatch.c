@@ -495,15 +495,15 @@ int main(int argc, char **argv)
     size_t dtb_start, table_start, bc_start, end;
     const uint8_t *rec_data = NULL;
     uint32_t rec_size = 0, i, n_out, replaced = 0, platform_size = 0;
-    int dtb_removed = 0, avb_dropped = 0, check_only = 0, rc = RC_ERR;
+    int dtb_removed = 0, avb_dropped = 0, check_only = 0, raw_rec = 0, rc = RC_ERR;
     vb_t cur, uni, chk;
     ent_t ents[MAX_ENTRIES + 1];
     int a;
 
     if (argc < 4) {
         fprintf(stderr,
-                "usage: %s <current_vendor_boot.img> <orangefox_vendor_boot.img> "
-                "<out.img> [--budget BYTES] [--size BYTES] [--check]\n",
+                "usage: %s <current_vendor_boot.img> <orangefox_vendor_boot.img|recovery_blob> "
+                "<out.img> [--budget BYTES] [--size BYTES] [--recovery-blob] [--check]\n",
                 argv[0]);
         return RC_ERR;
     }
@@ -520,6 +520,8 @@ int main(int argc, char **argv)
                 return RC_ERR;
             }
             out_size = (size_t)parsed_size;
+        } else if (!strcmp(argv[a], "--recovery-blob")) {
+            raw_rec = 1;
         } else if (!strcmp(argv[a], "--check")) {
             check_only = 1;
         } else {
@@ -536,21 +538,31 @@ int main(int argc, char **argv)
     uni_raw = read_file(argv[2], &uni_size);
     if (!cur_raw || !uni_raw)
         goto done;
-    if (vb_parse(&cur, cur_raw, cur_size, "current vendor_boot") != 0 ||
-        vb_parse(&uni, uni_raw, uni_size, "OrangeFox vendor_boot") != 0)
+    if (vb_parse(&cur, cur_raw, cur_size, "current vendor_boot") != 0)
         goto done;
     avb_dropped = has_avb_footer(cur_raw, cur_size);
 
-    for (i = 0; i < uni.entry_num; i++) {
-        if (le32(vb_row(&uni, i) + 8) == TYPE_RECOVERY && le32(vb_row(&uni, i)) > 0) {
-            rec_data = vb_entry_data(&uni, i);
-            rec_size = le32(vb_row(&uni, i));
-            break;
+    if (raw_rec) {
+        if (uni_size == 0 || uni_size > UINT32_MAX) {
+            die_msg("invalid raw recovery blob size", argv[2]);
+            goto done;
         }
-    }
-    if (!rec_data) {
-        die_msg("OrangeFox image has no recovery ramdisk fragment", NULL);
-        goto done;
+        rec_data = uni_raw;
+        rec_size = (uint32_t)uni_size;
+    } else {
+        if (vb_parse(&uni, uni_raw, uni_size, "OrangeFox vendor_boot") != 0)
+            goto done;
+        for (i = 0; i < uni.entry_num; i++) {
+            if (le32(vb_row(&uni, i) + 8) == TYPE_RECOVERY && le32(vb_row(&uni, i)) > 0) {
+                rec_data = vb_entry_data(&uni, i);
+                rec_size = le32(vb_row(&uni, i));
+                break;
+            }
+        }
+        if (!rec_data) {
+            die_msg("OrangeFox image has no recovery ramdisk fragment", NULL);
+            goto done;
+        }
     }
 
     n_out = cur.entry_num;
