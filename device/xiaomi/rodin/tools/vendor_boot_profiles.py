@@ -389,7 +389,7 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
             for ms_id in profile.get("module_sources", [])
         }
         missing_module_sources = sorted(
-            {"oss16", "oss17", "lineage24"} - set(module_source_bytes)
+            {"oss16", "oss17", "lineage24", "infi66165", "redpanda618"} - set(module_source_bytes)
         )
         if missing_module_sources:
             raise ProfileError(
@@ -403,6 +403,8 @@ def prepare_profile(profile_id: str, work_dir: Path | str,
                 oss17_cpio=module_source_bytes["oss17"],
                 lineage24_cpio=module_source_bytes["lineage24"],
                 halcyon_cpio=halcyon_cpio,
+                infi66165_cpio=module_source_bytes["infi66165"],
+                redpanda618_cpio=module_source_bytes["redpanda618"],
             )
         except ValueError as exc:
             raise ProfileError(f"{profile_id}: universal platform build failed: {exc}") from exc

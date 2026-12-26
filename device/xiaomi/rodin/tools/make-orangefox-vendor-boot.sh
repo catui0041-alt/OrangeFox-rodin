@@ -200,10 +200,10 @@ if [[ -d "${ROOT}/lib/modules" && "${modules}" -gt 0 ]]; then
     python3 "${SCRIPT_DIR}/prepare_recovery_modules.py" "${ROOT}/lib/modules"
 fi
 
-echo "== packing the OrangeFox recovery fragment"
-"${MKBOOTFS}" "${ROOT}" | lz4 -l -12 --favor-decSpeed > "${WORK}/recovery.lz4"
-RECOVERY_SIZE="$(stat -c %s "${WORK}/recovery.lz4")"
-printf '   recovery fragment: %s bytes (LZ4 legacy)\n' "${RECOVERY_SIZE}"
+echo "== packing the OrangeFox recovery fragment (zstd -19)"
+"${MKBOOTFS}" "${ROOT}" | zstd -19 -T1 -q -f -o "${WORK}/recovery.zst"
+RECOVERY_SIZE="$(stat -c %s "${WORK}/recovery.zst")"
+printf '   recovery fragment: %s bytes (zstd -19)\n' "${RECOVERY_SIZE}"
 
 : > "${WORK}/outputs.tsv"
 PUBLISHED=()
@@ -249,7 +249,7 @@ emit_variant() {
         "the recovery fragment is ${RECOVERY_SIZE} bytes but only ${budget} fit in vendor_boot for ${PID}"
 
     echo "== ${PID}: repacking vendor_boot (AVB-${label})"
-    local args=(--platform "${plat_blob}" --recovery "${WORK}/recovery.lz4" \
+    local args=(--platform "${plat_blob}" --recovery "${WORK}/recovery.zst" \
                 --dtb "${P_DTB}" --size "${PARTITION_SIZE}" --strip-vbmeta)
     if [[ "${sign_flag}" == "1" ]]; then args+=(--no-pad); fi
     if [[ "${P_BOOTCONFIG_BYTES}" -gt 0 ]]; then

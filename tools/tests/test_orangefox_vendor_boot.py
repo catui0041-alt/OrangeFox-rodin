@@ -454,7 +454,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
         image = self.images / "OrangeFox-rodin-Universal-AVB-DISABLED.img"
         self.assertTrue(image.is_file())
         verified = vbp.verify_image("universal", str(image), "DISABLED", strip_avb=True)
-        self.assertEqual(verified["module_count"], 1171)
+        self.assertEqual(verified["module_count"], 1617)
         out = vbt.VendorBoot(str(image))
         self.assertEqual(out.size, 67108864)
         self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")

@@ -81,14 +81,26 @@ OSS16_DIR = "6.6.089-android15-8-g03fb7c87b0b5-4k"
 AOSP17_RELEASE = "6.6.143-android15-8-ge6c23f621ca6-4k"
 LINEAGE_RELEASE = "6.6.143-android15-8-ge73c6b29af13-4k"
 HALCYON_RELEASE = "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c"
+INFI66165_RELEASE = "6.6.165-android15-8-g1a2f0b4d91f7-4k"
+REDPANDA618_RELEASE = "6.18.68-RedPanda-g7c2409b19378-4k"
 A17_XM_POWER_VERMAGIC = "6.6.162-android15-8-g824580839cbc-dirty-4k"
-RELEASES = (HOS_RELEASE, OSS16_RELEASE, AOSP17_RELEASE, LINEAGE_RELEASE, HALCYON_RELEASE)
+RELEASES = (
+    HOS_RELEASE,
+    OSS16_RELEASE,
+    AOSP17_RELEASE,
+    LINEAGE_RELEASE,
+    HALCYON_RELEASE,
+    INFI66165_RELEASE,
+    REDPANDA618_RELEASE,
+)
 RELEASE_DIRS = {
     HOS_RELEASE: HOS_RELEASE,
     OSS16_RELEASE: OSS16_DIR,
     AOSP17_RELEASE: AOSP17_RELEASE,
     LINEAGE_RELEASE: LINEAGE_RELEASE,
     HALCYON_RELEASE: HALCYON_RELEASE,
+    INFI66165_RELEASE: INFI66165_RELEASE,
+    REDPANDA618_RELEASE: REDPANDA618_RELEASE,
 }
 VERMAGIC_RE = re.compile(rb"vermagic=([^\x00\n ]+)")
 MODULE_META_FILES = (
@@ -487,11 +499,21 @@ def build_universal_platform_cpio(
     oss17_cpio: bytes | None = None,
     lineage24_cpio: bytes | None = None,
     halcyon_cpio: bytes | None = None,
+    infi66165_cpio: bytes | None = None,
+    redpanda618_cpio: bytes | None = None,
 ) -> tuple[bytes, dict[str, object]]:
     """Synthesize the deterministic universal multi-kernel platform CPIO."""
-    if oss16_cpio is None or oss17_cpio is None or lineage24_cpio is None or halcyon_cpio is None:
+    if (
+        oss16_cpio is None
+        or oss17_cpio is None
+        or lineage24_cpio is None
+        or halcyon_cpio is None
+        or infi66165_cpio is None
+        or redpanda618_cpio is None
+    ):
         raise ValueError(
-            "universal platform requires oss16, oss17, lineage24 and halcyon module sources"
+            "universal platform requires oss16, oss17, lineage24, halcyon, "
+            "infi66165 and redpanda618 module sources"
         )
     hos_files = _index_cpio(hos_cpio)
     aosp17_files = _index_cpio(aosp17_cpio)
@@ -499,6 +521,8 @@ def build_universal_platform_cpio(
     oss17_files = _index_cpio(oss17_cpio)
     lineage24_files = _index_cpio(lineage24_cpio)
     halcyon_files = _index_cpio(halcyon_cpio)
+    infi66165_files = _index_cpio(infi66165_cpio)
+    redpanda618_files = _index_cpio(redpanda618_cpio)
 
     panel_modules_source = "hos"
     if aosp16_cpio is not None:
@@ -527,6 +551,8 @@ def build_universal_platform_cpio(
     oss17_modules = _extract_modules(oss17_files, "oss17", 225)
     lineage24_modules = _extract_modules(lineage24_files, "lineage24", 225)
     halcyon_modules = _extract_modules(halcyon_files, "halcyon", 225)
+    infi66165_modules = _extract_modules(infi66165_files, "infi66165", 225)
+    redpanda618_modules = _extract_modules(redpanda618_files, "redpanda618", 221)
     _validate_module_vermagics(hos_modules, {HOS_RELEASE: 247}, "hos")
     _validate_module_vermagics(
         aosp17_modules,
@@ -540,6 +566,12 @@ def build_universal_platform_cpio(
     )
     _validate_module_vermagics(
         halcyon_modules, {HALCYON_RELEASE: 225}, "halcyon"
+    )
+    _validate_module_vermagics(
+        infi66165_modules, {INFI66165_RELEASE: 225}, "infi66165"
+    )
+    _validate_module_vermagics(
+        redpanda618_modules, {REDPANDA618_RELEASE: 221}, "redpanda618"
     )
 
     if not set(oss17_modules) <= set(aosp17_modules):
@@ -563,10 +595,30 @@ def build_universal_platform_cpio(
         (AOSP17_RELEASE, aosp17_files, "aosp17"),
         (LINEAGE_RELEASE, lineage24_files, "lineage24"),
         (HALCYON_RELEASE, halcyon_files, "halcyon"),
+        (INFI66165_RELEASE, infi66165_files, "infi66165"),
     ):
         for meta_name in MODULE_META_FILES:
             if f"lib/modules/{meta_name}" not in src_files:
                 raise ValueError(f"{label}: missing lib/modules/{meta_name}")
+
+    infi66165_meta: dict[str, bytes] = {}
+    for meta_name in MODULE_META_FILES:
+        payload = infi66165_files[f"lib/modules/{meta_name}"]
+        if meta_name == "modules.dep":
+            payload = rewrite_modules_dep_relative(payload)
+        infi66165_meta[meta_name] = payload
+    _validate_metadata(infi66165_modules, infi66165_meta, INFI66165_RELEASE)
+
+    redpanda_load = redpanda618_files.get("lib/modules/modules.load")
+    redpanda_recovery = redpanda618_files.get("lib/modules/modules.load.recovery")
+    if redpanda_load is None or redpanda_recovery is None:
+        raise ValueError(
+            "redpanda618 module source must carry modules.load and modules.load.recovery"
+        )
+    _validate_load_list(redpanda_load, "redpanda618 modules.load", redpanda618_modules)
+    _validate_load_list(
+        redpanda_recovery, "redpanda618 modules.load.recovery", redpanda618_modules
+    )
 
     oss16_load = oss16_files.get("lib/modules/modules.load")
     oss16_recovery = oss16_files.get("lib/modules/modules.load.recovery")
@@ -698,12 +750,41 @@ def build_universal_platform_cpio(
         halcyon_meta[meta_name] = payload
     _validate_metadata(halcyon_modules, halcyon_meta, HALCYON_RELEASE)
 
+    # Infinity X 6.6.165 has no scp.ko or guarded SCP symbols.
+    if "scp.ko" in infi66165_modules:
+        raise ValueError(
+            "infi66165 source unexpectedly contains scp.ko; review recovery guards"
+        )
+
+    # Guard recovery-sensitive SCP/goodix symbols in RedPanda 6.18.68.
+    redpanda618_guarded = dict(redpanda618_modules)
+    for filename, symbols in prm.MODULE_TARGETS.items():
+        if filename not in redpanda618_guarded:
+            continue
+        offsets = prm.find_elf64_symbol_file_offsets(
+            redpanda618_guarded[filename], set(symbols)
+        )
+        if not offsets:
+            continue
+        guarded, notes = prm.guard_module_bytes(
+            redpanda618_guarded[filename], filename, tuple(sorted(offsets))
+        )
+        redpanda618_guarded[filename] = guarded
+        guard_notes.extend(notes)
+
+    redpanda618_meta = synthesize_module_metadata(redpanda618_guarded)
+    redpanda618_meta["modules.load"] = redpanda_load
+    redpanda618_meta["modules.load.recovery"] = redpanda_recovery
+    _validate_metadata(redpanda618_guarded, redpanda618_meta, REDPANDA618_RELEASE)
+
     module_sets = {
         HOS_RELEASE: hos_modules,
         OSS16_RELEASE: oss16_guarded,
         AOSP17_RELEASE: shared_modules,
         LINEAGE_RELEASE: lineage24_modules,
         HALCYON_RELEASE: halcyon_modules,
+        INFI66165_RELEASE: infi66165_modules,
+        REDPANDA618_RELEASE: redpanda618_guarded,
     }
     meta_sets = {
         HOS_RELEASE: hos_meta,
@@ -711,6 +792,8 @@ def build_universal_platform_cpio(
         AOSP17_RELEASE: shared_meta,
         LINEAGE_RELEASE: lineage_meta,
         HALCYON_RELEASE: halcyon_meta,
+        INFI66165_RELEASE: infi66165_meta,
+        REDPANDA618_RELEASE: redpanda618_meta,
     }
 
     out = bytearray()
@@ -776,6 +859,8 @@ def build_universal_platform_cpio(
         AOSP17_RELEASE: 226,
         LINEAGE_RELEASE: 225,
         HALCYON_RELEASE: 225,
+        INFI66165_RELEASE: 225,
+        REDPANDA618_RELEASE: 221,
     }
     if counts != expected_counts:
         raise ValueError(f"universal module counts {counts} != {expected_counts}")

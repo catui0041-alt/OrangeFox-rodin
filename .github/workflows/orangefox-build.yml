@@ -270,6 +270,8 @@ jobs:
             device/xiaomi/rodin/prebuilt/profiles/oss16/platform.cpio.zst \
             device/xiaomi/rodin/prebuilt/profiles/oss17/platform.cpio.zst \
             device/xiaomi/rodin/prebuilt/profiles/lineage24/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/infi66165/platform.cpio.zst \
+            device/xiaomi/rodin/prebuilt/profiles/redpanda618/platform.cpio.zst \
             device/xiaomi/rodin/prebuilt/profiles/halcyon/vendor_boot_stock.img.zst \
             device/xiaomi/rodin/prebuilt/profiles/halcyon/platform.cpio.zst \
             device/xiaomi/rodin/prebuilt/profiles/halcyon/bootconfig

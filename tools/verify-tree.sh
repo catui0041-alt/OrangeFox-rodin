@@ -69,6 +69,8 @@ required=(
     "device/xiaomi/rodin/prebuilt/profiles/oss16/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/profiles/oss17/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/profiles/lineage24/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/infi66165/platform.cpio.zst"
+    "device/xiaomi/rodin/prebuilt/profiles/redpanda618/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/profiles/halcyon/platform.cpio.zst"
     "device/xiaomi/rodin/prebuilt/profiles/halcyon/vendor_boot_stock.img.zst"
     "device/xiaomi/rodin/prebuilt/profiles/halcyon/bootconfig"
@@ -97,6 +99,8 @@ required=(
     "LICENSE"
     "NOTICE"
     "README.md"
+    "docs/RODIN-NOTES.md"
+    "docs/BUILD-AND-FLASH.md"
 )
 for f in "${required[@]}"; do
     if [[ -e "${REPO_DIR}/${f}" ]]; then pass "$f"; else fail "missing $f"; fi
@@ -648,25 +652,31 @@ tags = {
     "aosp17": "AOSP17", "halcyon": "Halcyon",
 }
 assert p["universal"]["kind"] == "universal"
-assert p["universal"]["module_count"] == 1171
+assert p["universal"]["module_count"] == 1617
 assert p["universal"]["file_tag"] == tags["universal"]
 assert p["universal"]["source_profiles"] == ["hos", "aosp16", "aosp17", "halcyon"]
-assert p["universal"]["module_sources"] == ["oss16", "oss17", "lineage24"]
+assert p["universal"]["module_sources"] == ["oss16", "oss17", "lineage24", "infi66165", "redpanda618"]
 assert p["universal"]["module_vermagic"] is None
 assert p["universal"]["avb_fingerprint"]
 sources = data["module_sources"]
-assert set(sources) == {"oss16", "oss17", "lineage24"}, sorted(sources)
+assert set(sources) == {"oss16", "oss17", "lineage24", "infi66165", "redpanda618"}, sorted(sources)
 assert sources["oss16"]["platform"].startswith("prebuilt/profiles/oss16/")
 assert sources["oss17"]["platform"].startswith("prebuilt/profiles/oss17/")
 assert sources["lineage24"]["platform"] == "prebuilt/profiles/lineage24/platform.cpio.zst"
+assert sources["infi66165"]["platform"] == "prebuilt/profiles/infi66165/platform.cpio.zst"
+assert sources["redpanda618"]["platform"] == "prebuilt/profiles/redpanda618/platform.cpio.zst"
 assert sources["oss16"]["module_count"] == 248
 assert sources["oss17"]["module_count"] == 225
 assert sources["lineage24"]["module_count"] == 225
+assert sources["infi66165"]["module_count"] == 225
+assert sources["redpanda618"]["module_count"] == 221
 assert sources["oss16"]["module_vermagic"] == "6.6.89-android15-8-g03fb7c87b0b5-4k"
 assert sources["oss17"]["module_vermagic"] == "6.6.143-android15-8-ge6c23f621ca6-4k"
 assert sources["lineage24"]["module_vermagic"] == "6.6.143-android15-8-ge73c6b29af13-4k"
+assert sources["infi66165"]["module_vermagic"] == "6.6.165-android15-8-g1a2f0b4d91f7-4k"
+assert sources["redpanda618"]["module_vermagic"] == "6.18.68-RedPanda-g7c2409b19378-4k"
 assert sources["lineage24"]["platform_cpio_sha256"] == "a4b34cac5d148f37309defad81b007566fcb587980ccd6ea2c95f99abe34c15d"
-assert len({sources[k]["platform_cpio_sha256"] for k in sources}) == 3
+assert len({sources[k]["platform_cpio_sha256"] for k in sources}) == 5
 assert p["hos"]["kind"] == "hos"
 assert p["hos"]["module_count"] == 247
 assert p["hos"]["file_tag"] == tags["hos"]
@@ -791,12 +801,13 @@ if grep -qF 'SIH_ACTIVATE_FILE' "${DEVICE_DIR}/recovery/root/system/bin/load-tou
 else
     fail "haptics loader or twrp.flags still has the old-release defect"
 fi
-if grep -qF 'filename == "ar"' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+if grep -qF 'sih_haptic_688X/0-006b/activate' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+   grep -qF 'filename == "ar"' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
    grep -qF 'DATA_LOGS_DIR' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
    grep -qF 'def patch_usb_mtp_adb_fallback' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
    grep -qF 'def patch_weaver_timeout' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
    grep -qF 'patch-orangefox-recovery.py' "${ofox_workflow}"; then
-    pass "the workflow applies the recovery-tree patcher for legacy ar settings, full-/cache log fallback, mtp,adb ADB fallback and bounded Weaver wait"
+    pass "the workflow applies the recovery-tree patcher for SIH haptics, legacy ar settings, full-/cache log fallback, mtp,adb ADB fallback and bounded Weaver wait"
 else
     fail "the recovery source patcher or its workflow step is missing"
 fi

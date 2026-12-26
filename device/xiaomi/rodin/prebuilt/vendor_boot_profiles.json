@@ -38,6 +38,26 @@
       "platform_cpio_sha256": "a4b34cac5d148f37309defad81b007566fcb587980ccd6ea2c95f99abe34c15d",
       "module_count": 225,
       "module_vermagic": "6.6.143-android15-8-ge73c6b29af13-4k"
+    },
+    "infi66165": {
+      "title": "Infinity X (GKI 6.6.165) kernel modules",
+      "source_description": "Infinity X Android 17 rodin vendor_boot (kernel 6.6.165-android15-8-g1a2f0b4d91f7-4k)",
+      "source_vendor_boot_sha256": "91e739c0272a49843448cfe90b52886e5faea4ba246fbbdf92e83b7aeaee6a26",
+      "platform": "prebuilt/profiles/infi66165/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "0da2b198f2afbabe4e709adbe1ddeebb1fd2895abe450a39f0f42293646ea76e",
+      "module_count": 225,
+      "module_vermagic": "6.6.165-android15-8-g1a2f0b4d91f7-4k"
+    },
+    "redpanda618": {
+      "title": "RedPanda (Linux 6.18.68) kernel modules",
+      "upstream_repo": "https://github.com/Artecxyz/android_device_xiaomi_rodin-kernel",
+      "upstream_branch": "main",
+      "platform": "prebuilt/profiles/redpanda618/platform.cpio.zst",
+      "platform_encoding": "zstd-cpio",
+      "platform_cpio_sha256": "59b392763584543dc87dffaec4e6fc453b5552c67ccdb015a8543b4e48ba9217",
+      "module_count": 221,
+      "module_vermagic": "6.18.68-RedPanda-g7c2409b19378-4k"
     }
   },
   "legacy_hos_baselines": [
@@ -50,9 +70,9 @@
   ],
   "profiles": {
     "universal": {
-      "title": "Universal All-in-One (HyperOS + AOSP 16/17 + rexprjkt OSS + LineageOS 24 + Halcyon)",
+      "title": "Universal All-in-One (HyperOS + AOSP 16/17 + Infinity 6.6.165 + RedPanda 6.18 + rexprjkt OSS + LineageOS 24 + Halcyon)",
       "os": "Universal",
-      "os_version": "HyperOS 3/4 + AOSP 16/17 + rexprjkt OSS + LineageOS 24 + Halcyon (GKI 6.6.77–6.6.143+)",
+      "os_version": "HyperOS 3/4 + AOSP 16/17 + Infinity 6.6.165 + RedPanda 6.18 + rexprjkt OSS + LineageOS 24 + Halcyon",
       "region": "universal",
       "kind": "universal",
       "file_tag": "Universal",
@@ -69,9 +89,11 @@
       "module_sources": [
         "oss16",
         "oss17",
-        "lineage24"
+        "lineage24",
+        "infi66165",
+        "redpanda618"
       ],
-      "module_count": 1171,
+      "module_count": 1617,
       "module_vermagic": null,
       "avb_fingerprint": "alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.2.0.XOJMI:user/release-keys"
     },
