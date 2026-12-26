@@ -130,16 +130,39 @@ esac
 flash_size=$(wc -c < "$FLASH_IMG" | tr -d ' \t\r\n')
 [ "$flash_size" = "$EXPECTED_SIZE" ] || abort "Unexpected image size: $flash_size bytes (expected $EXPECTED_SIZE). Aborting without flashing."
 
-blockdev --setrw "$BLOCK" 2>/dev/null || true
-ui_print "- Flashing $BLOCK ($MODE_LABEL)..."
-dd if="$FLASH_IMG" of="$BLOCK" bs=4096 || abort "Failed to write $BLOCK."
+REAL_BLOCK=$(readlink -f "$BLOCK" 2>/dev/null || echo "$BLOCK")
+blockdev --setrw "$REAL_BLOCK" 2>/dev/null || true
+ro_flag=$(blockdev --getro "$REAL_BLOCK" 2>/dev/null || true)
+if [ "$ro_flag" = "1" ]; then
+  ui_print "- Warning: $REAL_BLOCK reports read-only (getro=1)."
+fi
+
+flash_err=0
+ui_print "- Flashing $REAL_BLOCK ($MODE_LABEL)..."
+if ! dd if="$FLASH_IMG" of="$REAL_BLOCK" bs=4096 conv=fsync; then
+  ui_print "- Warning: dd conv=fsync failed, retrying standard dd..."
+  dd if="$FLASH_IMG" of="$REAL_BLOCK" bs=4096 || flash_err=1
+fi
 sync
-blockdev --flushbufs "$BLOCK" 2>/dev/null || true
+blockdev --flushbufs "$REAL_BLOCK" 2>/dev/null || true
 
 ui_print "- Verifying flashed vendor_boot..."
 want_sha=$(sha256sum "$FLASH_IMG" | awk '{print $1}')
-got_sha=$(dd if="$BLOCK" bs=4096 count=16384 2>/dev/null | sha256sum | awk '{print $1}')
-if [ -z "$want_sha" ] || [ "$want_sha" != "$got_sha" ]; then
+got_sha=$(dd if="$REAL_BLOCK" bs=4096 count=16384 2>/dev/null | sha256sum | awk '{print $1}')
+if [ "$flash_err" != "0" ] || [ -z "$want_sha" ] || [ "$want_sha" != "$got_sha" ]; then
+  out_img=""
+  if [ -n "$backup_dir" ]; then
+    out_img="${backup_dir}/OrangeFox-rodin-repacked${SLOT}.img"
+    if cp -f "$FLASH_IMG" "$out_img" 2>/dev/null; then
+      ui_print "- Direct block write to $REAL_BLOCK did not persist."
+      ui_print "- Ready-to-flash repacked image saved to:"
+      ui_print "  $out_img"
+      ui_print "- Flash it via Kernel Flasher -> Flash Partition Image -> vendor_boot"
+      ui_print "  (or fastboot flash vendor_boot OrangeFox-rodin-repacked${SLOT}.img)."
+    else
+      out_img=""
+    fi
+  fi
   abort "Readback SHA-256 mismatch! expected=$want_sha got=$got_sha"
 fi
 
@@ -147,5 +170,5 @@ rm -f "$CUR" "$NEW" 2>/dev/null || true
 ui_print "- Verified OK (SHA-256: $want_sha)"
 ui_print "- Mode: $MODE_LABEL"
 [ -n "$backup_path" ] && ui_print "- Rollback backup: $backup_path"
-ui_print " " "Done! OrangeFox Recovery installed to $BLOCK."
+ui_print " " "Done! OrangeFox Recovery installed to $REAL_BLOCK."
 ui_print "NOTE: vbmeta verification must already be disabled on this device."
