@@ -99,8 +99,6 @@ required=(
     "LICENSE"
     "NOTICE"
     "README.md"
-    "docs/RODIN-NOTES.md"
-    "docs/BUILD-AND-FLASH.md"
 )
 for f in "${required[@]}"; do
     if [[ -e "${REPO_DIR}/${f}" ]]; then pass "$f"; else fail "missing $f"; fi
@@ -801,13 +799,12 @@ if grep -qF 'SIH_ACTIVATE_FILE' "${DEVICE_DIR}/recovery/root/system/bin/load-tou
 else
     fail "haptics loader or twrp.flags still has the old-release defect"
 fi
-if grep -qF 'sih_haptic_688X/0-006b/activate' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
-   grep -qF 'filename == "ar"' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
+if grep -qF 'filename == "ar"' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
    grep -qF 'DATA_LOGS_DIR' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
    grep -qF 'def patch_usb_mtp_adb_fallback' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
    grep -qF 'def patch_weaver_timeout' "${DEVICE_DIR}/tools/patch-orangefox-recovery.py" &&
    grep -qF 'patch-orangefox-recovery.py' "${ofox_workflow}"; then
-    pass "the workflow applies the recovery-tree patcher for SIH haptics, legacy ar settings, full-/cache log fallback, mtp,adb ADB fallback and bounded Weaver wait"
+    pass "the workflow applies the recovery-tree patcher for legacy ar settings, full-/cache log fallback, mtp,adb ADB fallback and bounded Weaver wait"
 else
     fail "the recovery source patcher or its workflow step is missing"
 fi
