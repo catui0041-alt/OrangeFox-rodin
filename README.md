@@ -14,6 +14,22 @@ Unofficial OrangeFox R12.0 (`fox_16.0`) recovery device tree for Xiaomi POCO X7 
 | Touch drivers | Goodix + FocalTech |
 | Haptics | `si_haptic.ko` |
 
+## Supported ROMs & Kernels
+
+The universal `vendor_boot` image bundles **1,171 kernel modules** across the following baselines, with automatic GKI KMI patch-level fallback for compatible Android 15 GKI 6.6 (`-android15-8-`) kernels:
+
+| ROM / Source | Android | Kernel Release (`uname -r`) | Modules |
+| :--- | :--- | :--- | :---: |
+| **HyperOS 3 / 4** (Global & CN) | 15 / 16 | `6.6.118-android15-8-gb0395fa07b32-4k` | 247 |
+| **AOSP 16** (Lunaris 3.14) | 16 | `6.6.118-android15-8-gb0395fa07b32-4k` | 247 |
+| **rexprjkt OSS 16.2** | 16 | `6.6.89-android15-8-g03fb7c87b0b5-4k` | 248 |
+| **AOSP 17** (PixelOS 17.0) | 17 | `6.6.143-android15-8-ge6c23f621ca6-4k` | 226 |
+| **rexprjkt OSS 17.0** | 17 | `6.6.143-android15-8-ge6c23f621ca6-4k` | 225 |
+| **LineageOS 24.0** (unofficial) | 17 | `6.6.143-android15-8-ge73c6b29af13-4k` | 225 |
+| **Halcyon** (`halcyon_rodin`) | 17 | `6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c` | 225 |
+
+> The OSS 16.2 module directory is stored as `6.6.089-...` so unpatched `init_boot` picks it before `6.6.118` during normal Android boot on `6.6.89` kernels.
+
 ## Deliverables
 
 Builds produce:
@@ -33,7 +49,7 @@ fastboot flash vendor_boot OrangeFox-rodin-Universal-AVB-DISABLED.img
 fastboot reboot recovery
 ```
 
-If you use a kernel/ROM with different platform modules, flash `OrangeFox-rodin-Universal-KernelFlasher.zip` from a kernel flasher app instead of overwriting `vendor_boot` directly.
+If you run a kernel/ROM whose platform modules are not listed above, flash `OrangeFox-rodin-Universal-KernelFlasher.zip` from a kernel flasher app instead of overwriting `vendor_boot` directly.
 
 ## Building
 
@@ -65,10 +81,13 @@ SHA256S.txt                             Release and prebuilt SHA-256 checksums
 
 ## Credits
 
-- **OrangeFox Recovery Team** for the recovery source.
-- **Team Win Recovery Project (TWRP)** for the base recovery framework.
-- **osm0sis** for AnyKernel3.
-- **nader295** for maintaining this tree.
+- **OrangeFox Recovery Team** — recovery source (`R12.0` / `fox_16.0`).
+- **Team Win Recovery Project (TWRP)** — base recovery framework.
+- **osm0sis** — AnyKernel3 installer framework.
+- **rexprjkt** — OSS 16.2 (`6.6.89`) and 17.0 (`6.6.143`) kernel modules for `rodin` ([android_device_xiaomi_rodin-kernel](https://github.com/rexprjkt/android_device_xiaomi_rodin-kernel)).
+- **Lunaris AOSP, PixelOS, LineageOS & Halcyon** maintainers — ROM `vendor_boot` baselines for `rodin`.
+- **Xiaomi / MediaTek** — stock firmware, DTBs, vendor libraries, and kernel modules.
+- **nader295** — device tree maintainer.
 
 ## License
 
