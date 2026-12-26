@@ -157,6 +157,11 @@ def patch_soong_gomemlimit(source_root: Path) -> None:
         text = replace_once(text, old, new, "soong.go GOMEMLIMIT forwarding")
 
     require(marker in text, "soong.go missing GOMEMLIMIT forwarding after patch")
+    if "rodin: 64-bit touch scaling" not in text:
+        old_scale = '    *x = (p->x - p->xi.minimum) * (fb_width - 1) / (p->xi.maximum - p->xi.minimum);\n    *y = (p->y - p->yi.minimum) * (fb_height - 1) / (p->yi.maximum - p->yi.minimum);\n'
+        new_scale = '    // rodin: 64-bit touch scaling avoids signed 32-bit overflow on high-DPI panels\n    *x = (int)((int64_t)(p->x - p->xi.minimum) * (fb_width - 1) / (p->xi.maximum - p->xi.minimum));\n    *y = (int)((int64_t)(p->y - p->yi.minimum) * (fb_height - 1) / (p->yi.maximum - p->yi.minimum));\n'
+        if old_scale in text:
+            text = replace_once(text, old_scale, new_scale, "events.cpp 64-bit vk_tp_to_screen scaling")
     path.write_text(text)
 
 
