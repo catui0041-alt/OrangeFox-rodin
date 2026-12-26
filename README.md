@@ -20,7 +20,7 @@ The universal `vendor_boot` image bundles **1,171 kernel modules** across the fo
 
 | ROM / Source | Android | Kernel Release (`uname -r`) | Modules |
 | :--- | :--- | :--- | :---: |
-| **HyperOS 3 / 4** (Global & CN) | 15 / 16 | `6.6.118-android15-8-gb0395fa07b32-4k` | 247 |
+| **HyperOS 3 / 4** (Global & CN) | 15 / 16 | `6.6.89` (GKI fallback via OSS 16.2) / `6.6.118-android15-8-gb0395fa07b32-4k` | 247 |
 | **AOSP 16** (Lunaris 3.14) | 16 | `6.6.118-android15-8-gb0395fa07b32-4k` | 247 |
 | **rexprjkt OSS 16.2** | 16 | `6.6.89-android15-8-g03fb7c87b0b5-4k` | 248 |
 | **AOSP 17** (PixelOS 17.0) | 17 | `6.6.143-android15-8-ge6c23f621ca6-4k` | 226 |
