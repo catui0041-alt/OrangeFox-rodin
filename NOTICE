@@ -10,8 +10,13 @@ You may obtain a copy of the License at
 Third-party components retain their respective licenses:
 
 - device/xiaomi/rodin/prebuilt/ and device/xiaomi/rodin/proprietary/ contain
-  firmware images, device-tree blobs and vendor libraries from Xiaomi and
-  MediaTek, included strictly for building recovery for rodin.
+  firmware images, device-tree blobs, vendor libraries, and kernel modules
+  from Xiaomi and MediaTek, included strictly for building recovery for rodin.
+- OSS 16.2 and 17.0 kernel modules originate from
+  https://github.com/rexprjkt/android_device_xiaomi_rodin-kernel.
+- Community ROM vendor_boot baselines come from their respective Lunaris AOSP,
+  PixelOS, LineageOS 24.0, and Halcyon builds for rodin.
+- AnyKernel3 installer base is by osm0sis.
 - OrangeFox Recovery, Team Win Recovery Project (TWRP), and AOSP components
   remain under their respective licenses.
 - Files carrying an explicit SPDX-License-Identifier follow that header.
