@@ -36,7 +36,7 @@ Builds produce:
 
 - `OrangeFox-rodin-Universal-AVB-ENABLED.img` — universal `vendor_boot` image with unsigned AVB hash footer.
 - `OrangeFox-rodin-Universal-AVB-DISABLED.img` — universal `vendor_boot` image with AVB fstab flags stripped.
-- `OrangeFox-rodin-Universal-KernelFlasher.zip` — AnyKernel3-style repack ZIP that preserves your current ROM/kernel platform modules, DTB, bootconfig, and cmdline while injecting OrangeFox.
+- `OrangeFox-rodin-Universal-KernelFlasher.zip` — on-device repack ZIP that backs up your stock `vendor_boot`, preserves your current ROM/kernel platform modules, DTB, bootconfig, and cmdline, and saves a custom image to `/sdcard/Download/OrangeFox-rodin-repacked_<slot>.img` for Fastboot flashing.
 
 Checksums for both the latest release images and all prebuilt baselines are listed in [`SHA256S.txt`](SHA256S.txt).
 
@@ -44,12 +44,37 @@ Checksums for both the latest release images and all prebuilt baselines are list
 
 Make sure your bootloader is unlocked and keep a backup of your stock `vendor_boot.img` before flashing.
 
+### Method 1 — Fastboot (Direct)
+
 ```bash
 fastboot flash vendor_boot OrangeFox-rodin-Universal-AVB-DISABLED.img
+```
+
+```bash
 fastboot reboot recovery
 ```
 
-If you run a kernel/ROM whose platform modules are not listed above, flash `OrangeFox-rodin-Universal-KernelFlasher.zip` from a kernel flasher app instead of overwriting `vendor_boot` directly.
+### Method 2 — Custom Repack via [Kernel Flasher (Root)](https://github.com/fatalcoder524/KernelFlasher/releases) + Fastboot
+
+> **Why Fastboot is still required:** On `rodin` (MT6899), the bootloader enables UFS hardware write protection on `vendor_boot` (`Sense Key 0x7 / ASC 0x27`) while Android is booted, so no root app can overwrite `vendor_boot` directly from inside booted Android.
+
+1. Flash `OrangeFox-rodin-Universal-KernelFlasher.zip` in Kernel Flasher. It automatically backs up your stock `vendor_boot`, repacks OrangeFox with your exact ROM/kernel modules, DTB, and bootconfig, and saves the custom image to:
+
+   ```text
+   /sdcard/Download/OrangeFox-rodin-repacked_a.img
+   ```
+
+   *(or `OrangeFox-rodin-repacked_b.img` on Slot B)*
+
+2. Flash the generated image via **Fastboot** (from PC, or from another Android phone using **Bugjaeger + OTG**):
+
+   ```bash
+   fastboot flash vendor_boot OrangeFox-rodin-repacked_a.img
+   ```
+
+   ```bash
+   fastboot reboot recovery
+   ```
 
 ## Building
 
