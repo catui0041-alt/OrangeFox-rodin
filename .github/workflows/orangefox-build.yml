@@ -800,6 +800,32 @@ jobs:
           ( cd "$images_dir" && sha256sum --check --strict RODIN-ORANGEFOX-SHA256SUMS.txt )
           ls -lh "$zip_path"
 
+      - name: Build slim OTG Repack ZIP (no vendor_boot.img)
+        shell: bash
+        working-directory: ${{ env.FOX_TOP }}
+        run: |
+          set -euo pipefail
+          images_dir="out/target/product/rodin"
+          universal_img="${images_dir}/OrangeFox-rodin-Universal-AVB-DISABLED.img"
+          vbpatch_bin="$GITHUB_WORKSPACE/vbpatch-bin/rodin_vbpatch"
+          test -f "$universal_img"
+          test -f "$vbpatch_bin"
+
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          rec_blob="$work/recovery.zst"
+          python3 "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/vendor_boot_tool.py" \
+            extract-ramdisk --type 2 --out "$rec_blob" "$universal_img"
+
+          zip_name="OrangeFox-rodin-Universal-OTG-Repack.zip"
+          zip_path="${FOX_TOP}/${images_dir}/${zip_name}"
+          bash "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/make-otg-repack-zip.sh" \
+            "$rec_blob" "$vbpatch_bin" "$zip_path"
+          ( cd "$images_dir" && sha256sum "$zip_name" > "${zip_name}.sha256" )
+          cat "${images_dir}/${zip_name}.sha256" >> "${images_dir}/RODIN-ORANGEFOX-SHA256SUMS.txt"
+          ( cd "$images_dir" && sha256sum --check --strict RODIN-ORANGEFOX-SHA256SUMS.txt )
+          ls -lh "$zip_path"
+
       - name: Collect the artifact
         shell: bash
         env:
