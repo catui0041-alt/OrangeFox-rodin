@@ -279,6 +279,30 @@ class VbPatchTests(unittest.TestCase):
         patched_dtb = vbt.VendorBoot(str(out)).dtb_blob
         self.assertEqual(len(patched_dtb), len(fdt) - 16)
 
+    def test_repack_script_end_to_end_profiles(self) -> None:
+        script = DEVICE / "tools" / "rodin-repack.sh"
+        for name in ("aosp16", "hos"):
+            out = self.tmp / f"repacked-{name}.img"
+            out.unlink(missing_ok=True)
+            res = subprocess.run(
+                [
+                    "sh", str(script),
+                    "--input", str(self.stock[name]),
+                    "--recovery", str(self.stock[name]),
+                    "--vbpatch", str(self.tool),
+                    "--out", str(out),
+                    "--slot", "_a",
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+            self.assertEqual(out.stat().st_size, PART)
+            self.assertIn("Readiness:", res.stdout)
+            self.assertIn("Audited:", res.stdout)
+            if name == "hos":
+                self.assertIn("Auto-sanitized HyperOS platform", res.stdout)
+            self.assertNotIn("conflicting HyperOS recovery files remain", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

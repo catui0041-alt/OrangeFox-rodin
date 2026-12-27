@@ -22,7 +22,9 @@
 set -u
 
 EXPECTED_SIZE=67108864
+MED_RAMDISK_BYTES=50331648    # 48 MiB medium-confidence threshold
 WARN_RAMDISK_BYTES=54525952   # 52 MiB protective LK warning threshold
+WARN_LK_TOTAL_BYTES=58720256  # 56 MiB combined vendor_boot + init_boot threshold
 OVERSIZED_LZ4_BYTES=36700160  # 35 MiB threshold for oversized LZ4 recovery
 HYPEROS_PLAT_BYTES=23068672   # 22 MiB heuristic for stock HyperOS platform
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || pwd)
@@ -218,6 +220,163 @@ decompress_to() {
       return 1
       ;;
   esac
+}
+
+test_blob_integrity() {
+  codec="$1"
+  src="$2"
+  case "$codec" in
+    zstd)
+      command -v zstd >/dev/null 2>&1 || return 10
+      zstd -t "$src" >/dev/null 2>&1
+      ;;
+    lz4_legacy|lz4_frame)
+      command -v lz4 >/dev/null 2>&1 || return 10
+      lz4 -t "$src" >/dev/null 2>&1
+      ;;
+    gzip)
+      command -v gzip >/dev/null 2>&1 || return 10
+      gzip -t "$src" >/dev/null 2>&1
+      ;;
+    cpio)
+      return 0
+      ;;
+    *)
+      return 10
+      ;;
+  esac
+}
+
+detect_init_boot_ramdisk_bytes() {
+  hdr_file="$WORK/init_boot_hdr.bin"
+  rm -f "$hdr_file" 2>/dev/null || true
+  for cand in "$SCRIPT_DIR/init_boot.img" "/sdcard/Download/init_boot.img" "/storage/emulated/0/Download/init_boot.img"; do
+    if [ -f "$cand" ] && [ -r "$cand" ]; then
+      dd if="$cand" of="$hdr_file" bs=4096 count=1 2>/dev/null || true
+      break
+    fi
+  done
+  if [ ! -s "$hdr_file" ] && [ "$MODE" = "current" ]; then
+    ib_blk="/dev/block/by-name/init_boot${SLOT}"
+    need_root_cmd "dd if='$ib_blk' of='$hdr_file' bs=4096 count=1" >/dev/null 2>&1 || true
+  fi
+  [ -s "$hdr_file" ] || { echo 0; return; }
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$hdr_file" <<'PY'
+import struct, sys
+from pathlib import Path
+b = Path(sys.argv[1]).read_bytes()
+if len(b) >= 20 and b[:8] == b"ANDROID!":
+    print(struct.unpack_from("<I", b, 0x0C)[0])
+else:
+    print(0)
+PY
+    return
+  fi
+  if command -v od >/dev/null 2>&1; then
+    magic=$(od -An -tx1 -N8 "$hdr_file" 2>/dev/null | tr -d ' \t\r\n')
+    if [ "$magic" = "414e44524f494421" ]; then
+      od -An -tu4 -j12 -N4 "$hdr_file" 2>/dev/null | tr -d ' \t\r\n'
+      return
+    fi
+  fi
+  echo 0
+}
+
+audit_repacked_cpios() {
+  plat_cpio="$1"
+  rec_cpio="$2"
+  python3 - "$plat_cpio" "$rec_cpio" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+CPIO_MAGICS = (b"070701", b"070702")
+CONFLICTS = {
+    "system/etc/init/hw/init.rc",
+    "miui.factoryreset.rc",
+    "system/bin/recovery",
+}
+
+def align4(n):
+    return (n + 3) & ~3
+
+def scan_cpio(path, want_load=False, want_vermagic=False):
+    data = Path(path).read_bytes()
+    pos = 0
+    total = len(data)
+    names = set()
+    ko_names = set()
+    load_text = ""
+    vermagic = "unknown"
+    saw_trailer = False
+
+    while pos + 110 <= total:
+        magic = data[pos:pos + 6]
+        if magic not in CPIO_MAGICS:
+            return False, names, ko_names, load_text, vermagic
+        header = data[pos:pos + 110]
+        filesize = int(header[54:62], 16)
+        namesize = int(header[94:102], 16)
+        name_start = pos + 110
+        name_end = name_start + namesize
+        data_start = align4(name_end)
+        data_end = data_start + filesize
+        next_pos = align4(data_end)
+        if name_end > total or data_end > total:
+            return False, names, ko_names, load_text, vermagic
+        name = data[name_start:name_end].rstrip(b"\x00").decode("utf-8", errors="surrogateescape")
+        if name == "TRAILER!!!":
+            saw_trailer = True
+            break
+        norm = name[2:] if name.startswith("./") else name
+        names.add(norm)
+        if norm.startswith("lib/modules/") and norm.endswith(".ko"):
+            ko_names.add(norm.rsplit("/", 1)[-1])
+            if want_vermagic and vermagic == "unknown":
+                m = re.search(rb"vermagic=([^\s\x00]+)", data[data_start:data_end])
+                if m:
+                    vermagic = m.group(1).decode("ascii", errors="replace")
+        elif want_load and norm == "lib/modules/modules.load.recovery":
+            load_text = data[data_start:data_end].decode("utf-8", errors="replace")
+        pos = next_pos
+
+    return saw_trailer, names, ko_names, load_text, vermagic
+
+p_ok, p_names, p_kos, load_txt, vermagic = scan_cpio(sys.argv[1], want_load=True, want_vermagic=True)
+r_ok, r_names, _, _, _ = scan_cpio(sys.argv[2])
+
+fstab_ok = 1 if (
+    "first_stage_ramdisk/fstab.mt6899" in p_names
+    or "first_stage_ramdisk/system/etc/fstab.mt6899" in p_names
+) else 0
+miui_conflict = 1 if any(c in p_names for c in CONFLICTS) else 0
+rec_has_init = 1 if (
+    "init" in r_names
+    or "system/bin/recovery" in r_names
+    or "sbin/recovery" in r_names
+) else 0
+missing_mods = 0
+if load_txt:
+    for line in load_txt.splitlines():
+        mod = line.strip()
+        if not mod or mod.startswith("#"):
+            continue
+        mod_base = mod.rsplit("/", 1)[-1]
+        if mod_base not in p_kos:
+            missing_mods += 1
+
+print(
+    f"plat_cpio_ok={1 if p_ok else 0} "
+    f"rec_cpio_ok={1 if r_ok else 0} "
+    f"fstab_ok={fstab_ok} "
+    f"miui_conflict={miui_conflict} "
+    f"rec_has_init={rec_has_init} "
+    f"ko_count={len(p_kos)} "
+    f"missing_load_mods={missing_mods} "
+    f"vermagic={vermagic}"
+)
+PY
 }
 
 sanitize_platform_if_needed() {
@@ -722,6 +881,8 @@ out_sz=$(file_size "$RESULT_IMG")
 patch_ok_line=$(grep '^ok' "$LOG_FILE" | head -n 1 || true)
 rd_bytes=$(printf '%s\n' "$patch_ok_line" | kv_get ramdisk_bytes)
 avb_dropped=$(printf '%s\n' "$patch_ok_line" | kv_get avb_footer_dropped)
+final_plat_codec=$(printf '%s\n' "$patch_ok_line" | kv_get platform_codec)
+final_rec_codec=$(printf '%s\n' "$patch_ok_line" | kv_get recovery_codec)
 if [ -n "$rd_bytes" ] && [ "$rd_bytes" -gt "$WARN_RAMDISK_BYTES" ] 2>/dev/null; then
   warn "Combined ramdisk is $(format_mib "$rd_bytes") (>52 MiB) — tight for MT6899 LK bootloader."
   warn "If recovery bootloops, use a zstd -19 recovery image or install 'pkg install zstd lz4' in Termux."
@@ -729,10 +890,122 @@ fi
 
 cp -f "$RESULT_IMG" "$OUT_IMG" || die "Failed to write output image to $OUT_IMG."
 
+# Silent post-write deep integrity audit
+AUDIT_DONE=0
+KO_COUNT=""
+VERMAGIC="unknown"
+MISSING_LOAD_MODS=0
+MIUI_CONFLICT=0
+FSTAB_OK=1
+REC_HAS_INIT=1
+INIT_BOOT_RD=$(detect_init_boot_ramdisk_bytes)
+[ -n "$INIT_BOOT_RD" ] || INIT_BOOT_RD=0
+LK_TOTAL_BYTES=0
+if [ -n "$rd_bytes" ] && [ "$INIT_BOOT_RD" -gt 0 ] 2>/dev/null; then
+  LK_TOTAL_BYTES=$((rd_bytes + INIT_BOOT_RD))
+fi
+
 if [ "$HAS_INSPECT" -eq 1 ]; then
   if ! OUT_INSP=$("$VBPATCH_BIN" --inspect "$OUT_IMG" 2>&1); then
     die "Post-write verification failed on $OUT_IMG: $OUT_INSP"
   fi
+  if [ -z "$final_plat_codec" ]; then
+    final_plat_codec=$(printf '%s\n' "$OUT_INSP" | grep 'type=1 ' | head -n 1 | kv_get codec)
+  fi
+  if [ -z "$final_rec_codec" ]; then
+    final_rec_codec=$(printf '%s\n' "$OUT_INSP" | grep 'type=2 ' | head -n 1 | kv_get codec)
+  fi
+
+  chk_p_blob="$WORK/chk_plat.blob"
+  chk_r_blob="$WORK/chk_rec.blob"
+  if "$VBPATCH_BIN" --extract 1 "$OUT_IMG" "$chk_p_blob" >/dev/null 2>&1 && \
+     "$VBPATCH_BIN" --extract 2 "$OUT_IMG" "$chk_r_blob" >/dev/null 2>&1; then
+    test_blob_integrity "${final_plat_codec:-unknown}" "$chk_p_blob"
+    t_rc=$?
+    [ "$t_rc" -eq 0 ] || [ "$t_rc" -eq 10 ] || die "Integrity check failed: repacked platform blob is corrupt (${final_plat_codec})."
+
+    test_blob_integrity "${final_rec_codec:-unknown}" "$chk_r_blob"
+    t_rc=$?
+    [ "$t_rc" -eq 0 ] || [ "$t_rc" -eq 10 ] || die "Integrity check failed: repacked recovery blob is corrupt (${final_rec_codec})."
+
+    if command -v python3 >/dev/null 2>&1; then
+      chk_p_cpio="$WORK/chk_plat.cpio"
+      chk_r_cpio="$WORK/chk_rec.cpio"
+      if decompress_to "${final_plat_codec:-unknown}" "$chk_p_blob" "$chk_p_cpio" && \
+         decompress_to "${final_rec_codec:-unknown}" "$chk_r_blob" "$chk_r_cpio"; then
+        audit_line=$(audit_repacked_cpios "$chk_p_cpio" "$chk_r_cpio" 2>/dev/null || true)
+        if [ -n "$audit_line" ]; then
+          AUDIT_DONE=1
+          p_ok=$(printf '%s\n' "$audit_line" | kv_get plat_cpio_ok)
+          r_ok=$(printf '%s\n' "$audit_line" | kv_get rec_cpio_ok)
+          [ "${p_ok:-0}" = "1" ] || die "Repacked platform CPIO archive is truncated or corrupt."
+          [ "${r_ok:-0}" = "1" ] || die "Repacked recovery CPIO archive is truncated or corrupt."
+          FSTAB_OK=$(printf '%s\n' "$audit_line" | kv_get fstab_ok)
+          MIUI_CONFLICT=$(printf '%s\n' "$audit_line" | kv_get miui_conflict)
+          REC_HAS_INIT=$(printf '%s\n' "$audit_line" | kv_get rec_has_init)
+          KO_COUNT=$(printf '%s\n' "$audit_line" | kv_get ko_count)
+          MISSING_LOAD_MODS=$(printf '%s\n' "$audit_line" | kv_get missing_load_mods)
+          VERMAGIC=$(printf '%s\n' "$audit_line" | kv_get vermagic)
+          [ -n "$VERMAGIC" ] || VERMAGIC="unknown"
+        fi
+      fi
+    fi
+  fi
+fi
+
+# Honest boot readiness verdict (HIGH / MEDIUM / LOW)
+LOW_REASONS=""
+MED_REASONS=""
+add_low() { if [ -z "$LOW_REASONS" ]; then LOW_REASONS="$1"; else LOW_REASONS="${LOW_REASONS}; $1"; fi; }
+add_med() { if [ -z "$MED_REASONS" ]; then MED_REASONS="$1"; else MED_REASONS="${MED_REASONS}; $1"; fi; }
+
+if [ "$KZSTD" = "no" ] && { [ "${final_rec_codec:-}" = "zstd" ] || [ "${final_plat_codec:-}" = "zstd" ]; }; then
+  add_low "kernel lacks CONFIG_RD_ZSTD=y for zstd ramdisk"
+fi
+if [ "$AUDIT_DONE" -eq 1 ]; then
+  [ "${MIUI_CONFLICT:-0}" = "1" ] && add_low "conflicting HyperOS recovery files remain in platform"
+  [ "${FSTAB_OK:-1}" = "0" ] && add_low "fstab.mt6899 missing from platform"
+  [ "${REC_HAS_INIT:-1}" = "0" ] && add_low "recovery fragment missing init/recovery binary"
+  [ "${MISSING_LOAD_MODS:-0}" -gt 0 ] 2>/dev/null && add_med "${MISSING_LOAD_MODS} module(s) listed in modules.load.recovery missing"
+  dev_prop=$(getprop ro.product.device 2>/dev/null | tr -d '\r\n ')
+  case "$dev_prop" in
+    rodin*)
+      if [ "$VERMAGIC" != "unknown" ]; then
+        uname_r=$(uname -r 2>/dev/null | tr -d '\r\n ')
+        if [ -n "$uname_r" ] && [ "$VERMAGIC" != "$uname_r" ]; then
+          add_low "vermagic mismatch (image=${VERMAGIC}, device=${uname_r})"
+        fi
+      fi
+      ;;
+  esac
+else
+  add_med "deep CPIO audit skipped (install python3 + zstd + lz4)"
+fi
+
+if [ -n "$rd_bytes" ] && [ "$rd_bytes" -gt "$WARN_RAMDISK_BYTES" ] 2>/dev/null; then
+  add_low "ramdisk $(format_mib "$rd_bytes") > 52 MiB"
+elif [ -n "$rd_bytes" ] && [ "$rd_bytes" -gt "$MED_RAMDISK_BYTES" ] 2>/dev/null; then
+  add_med "ramdisk $(format_mib "$rd_bytes") (48-52 MiB)"
+fi
+if [ "$LK_TOTAL_BYTES" -gt "$WARN_LK_TOTAL_BYTES" ] 2>/dev/null; then
+  add_low "combined LK ramdisk $(format_mib "$LK_TOTAL_BYTES") > 56 MiB"
+fi
+if [ "$KZSTD" = "unknown" ] && { [ "${final_rec_codec:-}" = "zstd" ] || [ "${final_plat_codec:-}" = "zstd" ]; }; then
+  add_med "kernel CONFIG_RD_ZSTD could not be verified"
+fi
+
+if [ -n "$LOW_REASONS" ]; then
+  READINESS="LOW"
+  READINESS_COLOR="$C_RED"
+  READINESS_DETAIL="$LOW_REASONS"
+elif [ -n "$MED_REASONS" ]; then
+  READINESS="MEDIUM"
+  READINESS_COLOR="$C_YELLOW"
+  READINESS_DETAIL="$MED_REASONS"
+else
+  READINESS="HIGH"
+  READINESS_COLOR="$C_GREEN"
+  READINESS_DETAIL="all silent integrity checks passed"
 fi
 
 out_sha=$(file_sha256 "$OUT_IMG")
@@ -741,8 +1014,15 @@ say ""
 say "${C_GREEN}================================================${C_RESET}"
 ok "Ready-to-flash image saved:"
 say "   ${C_BOLD}${OUT_IMG}${C_RESET}"
-say "   Size:    ${out_sz} bytes"
-say "   SHA-256: ${out_sha}"
+say "   Size:      ${out_sz} bytes"
+say "   SHA-256:   ${out_sha}"
+say "   Readiness: ${READINESS_COLOR}${READINESS}${C_RESET} (${READINESS_DETAIL})"
+if [ "$AUDIT_DONE" -eq 1 ]; then
+  say "   Audited:   modules=${KO_COUNT:-0}, vermagic=${VERMAGIC}, fstab=ok"
+fi
+if [ "$LK_TOTAL_BYTES" -gt 0 ]; then
+  say "   LK total:  $(format_mib "$LK_TOTAL_BYTES") (vendor_boot ramdisk + init_boot ramdisk)"
+fi
 say "${C_GREEN}================================================${C_RESET}"
 say ""
 
