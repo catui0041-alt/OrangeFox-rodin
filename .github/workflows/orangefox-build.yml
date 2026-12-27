@@ -55,7 +55,7 @@ on:
           - none
           - avrea-disk-ofox-200gb
       profiles:
-        description: Firmware profile to build (Universal .img + KernelFlasher repack ZIP only)
+        description: Firmware profile to build (Universal .img + slim OTG-Repack ZIP)
         required: true
         default: universal
         type: choice
@@ -734,72 +734,6 @@ jobs:
           name: rodin-vbpatch-aarch64
           path: ${{ github.workspace }}/vbpatch-bin
 
-      - name: Build KernelFlasher ZIP
-        shell: bash
-        working-directory: ${{ env.FOX_TOP }}
-        run: |
-          set -euo pipefail
-          images_dir="out/target/product/rodin"
-          universal_img="${images_dir}/OrangeFox-rodin-Universal-AVB-DISABLED.img"
-          test -f "$universal_img"
-          test "$(stat -c %s "$universal_img")" -eq 67108864
-          test -f "$GITHUB_WORKSPACE/vbpatch-bin/rodin_vbpatch"
-
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
-          ak3_src="$work/AnyKernel3"
-          stage="$work/stage"
-          mkdir -p "$stage"
-
-          # Clone pinned osm0sis/AnyKernel3
-          git clone --filter=blob:none --no-checkout https://github.com/osm0sis/AnyKernel3.git "$ak3_src"
-          git -C "$ak3_src" checkout --detach 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
-
-          cp -a "$ak3_src/META-INF" "$stage/"
-          cp -a "$ak3_src/tools" "$stage/"
-          cp -f "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/installer/anykernel.sh" "$stage/anykernel.sh"
-          chmod 755 "$stage/anykernel.sh"
-
-          cp -f "$GITHUB_WORKSPACE/vbpatch-bin/rodin_vbpatch" "$stage/tools/rodin_vbpatch"
-          chmod 755 "$stage/tools/rodin_vbpatch"
-
-          cp -f "$universal_img" "$stage/universal.img"
-
-          zip_name="OrangeFox-rodin-Universal-KernelFlasher.zip"
-          zip_path="${FOX_TOP}/${images_dir}/${zip_name}"
-          rm -f "$zip_path"
-          ( cd "$stage" && zip -r9 "$zip_path" META-INF tools anykernel.sh universal.img )
-          unzip -t "$zip_path" >/dev/null
-          python3 - "$zip_path" "$universal_img" <<'PY'
-          import hashlib, sys, zipfile
-          zpath, uimg = sys.argv[1], sys.argv[2]
-          required = (
-              "META-INF/com/google/android/update-binary",
-              "anykernel.sh",
-              "tools/ak3-core.sh",
-              "tools/rodin_vbpatch",
-              "universal.img",
-          )
-          with zipfile.ZipFile(zpath) as zf:
-              names = set(zf.namelist())
-              missing = [r for r in required if r not in names]
-              if missing:
-                  raise SystemExit(f"missing entries in ZIP: {missing}")
-              info = zf.getinfo("universal.img")
-              if info.file_size != 67108864:
-                  raise SystemExit(f"universal.img size={info.file_size}, expected 67108864")
-              z_sha = hashlib.sha256(zf.read("universal.img")).hexdigest()
-          with open(uimg, "rb") as fh:
-              u_sha = hashlib.sha256(fh.read()).hexdigest()
-          if z_sha != u_sha:
-              raise SystemExit(f"universal.img SHA mismatch inside ZIP: {z_sha} != {u_sha}")
-          print(f"ZIP contents verified OK (universal.img sha256={z_sha})")
-          PY
-          ( cd "$images_dir" && sha256sum "$zip_name" > "${zip_name}.sha256" )
-          cat "${images_dir}/${zip_name}.sha256" >> "${images_dir}/RODIN-ORANGEFOX-SHA256SUMS.txt"
-          ( cd "$images_dir" && sha256sum --check --strict RODIN-ORANGEFOX-SHA256SUMS.txt )
-          ls -lh "$zip_path"
-
       - name: Build slim OTG Repack ZIP (no vendor_boot.img)
         shell: bash
         working-directory: ${{ env.FOX_TOP }}
@@ -886,12 +820,11 @@ jobs:
             echo "bootconfig and unsigned AVB hash footer copied from that profile's stock"
             echo "baseline; only the recovery fragment is new. Keep a matching stock"
             echo "vendor_boot rollback and agree one test first."
-            echo "Deliverables: Universal AVB-ENABLED/AVB-DISABLED .img (1,171 modules across"
-            echo "HyperOS/AOSP16/OSS16/AOSP17/OSS17/LineageOS 24/Halcyon) plus the AnyKernel3-style"
-            echo "OrangeFox-rodin-Universal-KernelFlasher.zip installer (repairs/injects OrangeFox"
+            echo "Deliverables: Universal AVB-ENABLED/AVB-DISABLED .img (1,617 modules across"
+            echo "HyperOS/AOSP16/OSS16/AOSP17/OSS17/LineageOS 24/Halcyon/Infinity X 6.6.165/RedPanda 6.18.68)"
+            echo "plus the slim OrangeFox-rodin-Universal-OTG-Repack.zip (repairs/injects OrangeFox"
             echo "into your current vendor_boot while preserving your ROM/kernel platform modules,"
-            echo "DTB with usb-offload patched, bootconfig and cmdline, falling back to universal.img"
-            echo "if the combined ramdisk exceeds 62 MB). vbmeta verification must be disabled."
+            echo "DTB with usb-offload patched, bootconfig and cmdline, no bundled vendor_boot.img)."
             echo "This is an unofficial OrangeFox build for the POCO X7 Pro / Redmi Turbo 4."
             echo "A pre-flash safety report is shown in OrangeFox (the rodinsafety action) and"
             echo "logged to /sdcard/Fox/logs/rodin-safety.log; run rodin-flash-safety.bat on"
