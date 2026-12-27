@@ -195,6 +195,90 @@ class VbPatchTests(unittest.TestCase):
             self.assertEqual(res.returncode, 2, f"flags={flags} rc={res.returncode}")
             self.assertFalse(out.exists())
 
+    def test_inspect_stock_images(self) -> None:
+        res_hos = subprocess.run(
+            [str(self.tool), "--inspect", str(self.stock["hos"])],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res_hos.returncode, 0, res_hos.stderr)
+        self.assertIn("entries=2", res_hos.stdout)
+        self.assertIn("dtb_delta=64", res_hos.stdout)
+        self.assertIn("avb_footer=1", res_hos.stdout)
+        self.assertIn("codec=lz4_legacy", res_hos.stdout)
+
+        res_a16 = subprocess.run(
+            [str(self.tool), "--inspect", str(self.stock["aosp16"])],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res_a16.returncode, 0, res_a16.stderr)
+        self.assertIn("entries=2", res_a16.stdout)
+        self.assertIn("dtb_delta=0", res_a16.stdout)
+        self.assertIn("avb_footer=1", res_a16.stdout)
+        self.assertIn("codec=lz4_legacy", res_a16.stdout)
+
+    def test_extract_ramdisk_entries(self) -> None:
+        vb = vbt.VendorBoot(str(self.stock["aosp16"]))
+        for rtype, idx in (("1", 0), ("2", 1)):
+            blob = self.tmp / f"extracted-{rtype}.bin"
+            res = subprocess.run(
+                [str(self.tool), "--extract", rtype, str(self.stock["aosp16"]), str(blob)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(f"type={rtype}", res.stdout)
+            self.assertEqual(blob.read_bytes(), vb.ramdisks[idx]["data"])
+
+    def test_recovery_and_platform_blob_repack(self) -> None:
+        plat = b"\x28\xb5\x2f\xfd" + b"P" * 4096
+        rec = b"\x28\xb5\x2f\xfd" + b"R" * 8192
+        plat_path = self.tmp / "plat.zst"
+        rec_path = self.tmp / "rec.zst"
+        plat_path.write_bytes(plat)
+        rec_path.write_bytes(rec)
+        res, out = self.run_tool(
+            self.stock["aosp16"], rec_path,
+            "--recovery-blob", "--platform-blob", str(plat_path),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("platform_codec=zstd", res.stdout)
+        self.assertIn("recovery_codec=zstd", res.stdout)
+        new = vbt.VendorBoot(str(out))
+        self.assertEqual(new.ramdisks[0]["data"], plat)
+        self.assertEqual(new.ramdisks[1]["data"], rec)
+
+    def test_broadened_xhci_node_path_strips_offload(self) -> None:
+        import struct
+        # Minimal synthetic FDT with /xhci0@11200000 containing mediatek,usb-offload
+        strings = b"mediatek,usb-offload\x00"
+        struct_blk = bytearray()
+        struct_blk += struct.pack(">I", 1) + b"\x00\x00\x00\x00"          # begin ""
+        struct_blk += struct.pack(">I", 1) + b"xhci0@11200000\x00\x00"    # begin "xhci0@11200000"
+        struct_blk += struct.pack(">III", 3, 4, 0) + struct.pack(">I", 1) # prop offload=<1>
+        struct_blk += struct.pack(">I", 2)                                # end xhci0
+        struct_blk += struct.pack(">I", 2)                                # end ""
+        struct_blk += struct.pack(">I", 9)                                # FDT_END
+        off_struct = 40
+        off_strings = off_struct + len(struct_blk)
+        totalsize = off_strings + len(strings)
+        fdt = struct.pack(
+            ">10I", 0xD00DFEED, totalsize, off_struct, off_strings,
+            0, 17, 16, 0, len(strings), len(struct_blk),
+        ) + bytes(struct_blk) + strings
+
+        vb = vbt.VendorBoot(str(self.stock["aosp17"]))
+        cur_bytes = vb.pack(
+            [dict(r) for r in vb.ramdisks], fdt, PART, tail=b"",
+            bootconfig=vb.raw[vb.bootconfig_start:vb.bootconfig_start + vb.bootconfig_size],
+        )
+        cur_path = self.tmp / "synth-xhci.img"
+        cur_path.write_bytes(cur_bytes)
+        uni = self.make_universal(b"\x02\x21\x4c\x18" + b"X" * 4096)
+        res, out = self.run_tool(cur_path, uni)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("dtb_props_removed=1", res.stdout)
+        patched_dtb = vbt.VendorBoot(str(out)).dtb_blob
+        self.assertEqual(len(patched_dtb), len(fdt) - 16)
+
 
 if __name__ == "__main__":
     unittest.main()

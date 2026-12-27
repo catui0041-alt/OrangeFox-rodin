@@ -4,8 +4,11 @@
  * ROM/kernel shipped (platform ramdisk with its own modules, other fragments,
  * header/cmdline, bootconfig and DTB).
  *
- *   rodin_vbpatch <current_vendor_boot.img> <orangefox_vendor_boot.img>
- *                 <out.img> [--budget BYTES] [--size BYTES]
+ *   rodin_vbpatch <current_vendor_boot.img> <orangefox_vendor_boot.img|recovery_blob>
+ *                 <out.img> [--budget BYTES] [--size BYTES] [--recovery-blob]
+ *                 [--platform-blob PATH] [--check]
+ *   rodin_vbpatch --inspect <vendor_boot.img>
+ *   rodin_vbpatch --extract <type> <vendor_boot.img> <out.blob>
  *
  * The OrangeFox fragment is the type-2 (recovery) vendor ramdisk of the second
  * image (the published Universal image). In the current image the first
@@ -148,11 +151,29 @@ static uint8_t *read_file(const char *path, size_t *size)
 
 /* ------------------------------------------------------------------ FDT */
 
+static const char *detect_codec(const uint8_t *p, size_t n)
+{
+    if (n >= 4 && p[0] == 0x28 && p[1] == 0xB5 && p[2] == 0x2F && p[3] == 0xFD)
+        return "zstd";
+    if (n >= 4 && p[0] == 0x02 && p[1] == 0x21 && p[2] == 0x4C && p[3] == 0x18)
+        return "lz4_legacy";
+    if (n >= 4 && p[0] == 0x04 && p[1] == 0x22 && p[2] == 0x4D && p[3] == 0x18)
+        return "lz4_frame";
+    if (n >= 2 && p[0] == 0x1F && p[1] == 0x8B)
+        return "gzip";
+    if (n >= 6 && (!memcmp(p, "070701", 6) || !memcmp(p, "070702", 6)))
+        return "cpio";
+    return "unknown";
+}
+
 static int path_is_xhci(const char **names, int depth)
 {
-    return depth == 4 && names[0][0] == '\0' && !strcmp(names[1], "soc") &&
-           !strcmp(names[2], "usb0@11201000") &&
-           !strcmp(names[3], "xhci0@11200000");
+    if (depth == 4 && names[0][0] == '\0' && !strcmp(names[1], "soc") &&
+        !strcmp(names[2], "usb0@11201000") &&
+        !strcmp(names[3], "xhci0@11200000"))
+        return 1;
+    return depth >= 2 && names[0][0] == '\0' &&
+           !strcmp(names[depth - 1], "xhci0@11200000");
 }
 
 /*
@@ -486,25 +507,111 @@ static int write_file(const char *path, const uint8_t *buf, size_t size)
     return 0;
 }
 
+static int cmd_inspect(const char *path)
+{
+    size_t size = 0;
+    uint8_t *raw = read_file(path, &size);
+    vb_t vb;
+    uint32_t i;
+
+    if (!raw)
+        return RC_ERR;
+    if (vb_parse(&vb, raw, size, path) != 0) {
+        free(raw);
+        return RC_ERR;
+    }
+    printf("ok size=%zu header_version=4 page_size=4096 ramdisk_bytes=%u "
+           "entries=%u dtb_bytes=%u dtb_delta=%zu bootconfig_bytes=%u "
+           "avb_footer=%d\n",
+           size, vb.ramdisk_size, vb.entry_num, vb.dtb_size, vb.dtb_delta,
+           vb.bootconfig_size, has_avb_footer(raw, size));
+    for (i = 0; i < vb.entry_num; i++) {
+        const uint8_t *row = vb_row(&vb, i);
+        uint32_t esz = le32(row);
+        uint32_t eoff = le32(row + 4);
+        uint32_t etype = le32(row + 8);
+        char name[33];
+        const uint8_t *edata = vb_entry_data(&vb, i);
+
+        memcpy(name, row + ENTRY_NAME_OFF, 32);
+        name[32] = '\0';
+        printf("entry[%u] type=%u name=%s size=%u offset=%u codec=%s\n",
+               i, etype, name[0] ? name : "-", esz, eoff,
+               detect_codec(edata, esz));
+    }
+    free(raw);
+    return RC_OK;
+}
+
+static int cmd_extract(const char *type_str, const char *img_path,
+                       const char *out_path)
+{
+    unsigned long long want = 0;
+    size_t size = 0;
+    uint8_t *raw = NULL;
+    vb_t vb;
+    uint32_t i;
+
+    if (parse_u64(type_str, &want) != 0 || want == 0 || want > 3) {
+        die_msg("invalid ramdisk type (expected 1, 2, or 3)", type_str);
+        return RC_ERR;
+    }
+    raw = read_file(img_path, &size);
+    if (!raw)
+        return RC_ERR;
+    if (vb_parse(&vb, raw, size, img_path) != 0) {
+        free(raw);
+        return RC_ERR;
+    }
+    for (i = 0; i < vb.entry_num; i++) {
+        const uint8_t *row = vb_row(&vb, i);
+        if (le32(row + 8) == (uint32_t)want) {
+            uint32_t esz = le32(row);
+            const uint8_t *edata = vb_entry_data(&vb, i);
+
+            if (write_file(out_path, edata, esz) != 0) {
+                free(raw);
+                return RC_ERR;
+            }
+            printf("ok extracted type=%u size=%u codec=%s\n",
+                   (uint32_t)want, esz, detect_codec(edata, esz));
+            free(raw);
+            return RC_OK;
+        }
+    }
+    die_msg("no ramdisk entry of requested type", type_str);
+    free(raw);
+    return RC_ERR;
+}
+
 int main(int argc, char **argv)
 {
-    size_t cur_size, uni_size, out_size = DEFAULT_SIZE;
+    size_t cur_size, uni_size, plat_size = 0, out_size = DEFAULT_SIZE;
     unsigned long long budget = DEFAULT_BUDGET, parsed_size;
-    uint8_t *cur_raw = NULL, *uni_raw = NULL, *dtb = NULL, *out = NULL;
+    uint8_t *cur_raw = NULL, *uni_raw = NULL, *plat_raw = NULL, *dtb = NULL, *out = NULL;
     size_t dtb_len = 0, pos, total_rd = 0, other_rd = 0;
     size_t dtb_start, table_start, bc_start, end;
     const uint8_t *rec_data = NULL;
-    uint32_t rec_size = 0, i, n_out, replaced = 0, platform_size = 0;
+    const char *plat_path = NULL, *plat_codec = "none", *rec_codec = "none";
+    uint32_t rec_size = 0, i, n_out, replaced = 0, plat_replaced = 0, platform_size = 0;
     int dtb_removed = 0, avb_dropped = 0, check_only = 0, raw_rec = 0, rc = RC_ERR;
     vb_t cur, uni, chk;
     ent_t ents[MAX_ENTRIES + 1];
     int a;
 
+    if (argc == 3 && !strcmp(argv[1], "--inspect"))
+        return cmd_inspect(argv[2]);
+    if (argc == 5 && !strcmp(argv[1], "--extract"))
+        return cmd_extract(argv[2], argv[3], argv[4]);
+
     if (argc < 4) {
         fprintf(stderr,
                 "usage: %s <current_vendor_boot.img> <orangefox_vendor_boot.img|recovery_blob> "
-                "<out.img> [--budget BYTES] [--size BYTES] [--recovery-blob] [--check]\n",
-                argv[0]);
+                "<out.img> [--budget BYTES] [--size BYTES] [--recovery-blob] "
+                "[--platform-blob PATH] [--check]\n"
+                "       %s --inspect <vendor_boot.img>\n"
+                "       %s --extract <type> <vendor_boot.img> <out.blob>\n",
+                argv[0], argv[0], argv[0]);
         return RC_ERR;
     }
     for (a = 4; a < argc; a++) {
@@ -520,6 +627,8 @@ int main(int argc, char **argv)
                 return RC_ERR;
             }
             out_size = (size_t)parsed_size;
+        } else if (!strcmp(argv[a], "--platform-blob") && a + 1 < argc) {
+            plat_path = argv[++a];
         } else if (!strcmp(argv[a], "--recovery-blob")) {
             raw_rec = 1;
         } else if (!strcmp(argv[a], "--check")) {
@@ -538,6 +647,15 @@ int main(int argc, char **argv)
     uni_raw = read_file(argv[2], &uni_size);
     if (!cur_raw || !uni_raw)
         goto done;
+    if (plat_path) {
+        plat_raw = read_file(plat_path, &plat_size);
+        if (!plat_raw)
+            goto done;
+        if (plat_size == 0 || plat_size > UINT32_MAX) {
+            die_msg("invalid platform blob size", plat_path);
+            goto done;
+        }
+    }
     if (vb_parse(&cur, cur_raw, cur_size, "current vendor_boot") != 0)
         goto done;
     avb_dropped = has_avb_footer(cur_raw, cur_size);
@@ -564,6 +682,7 @@ int main(int argc, char **argv)
             goto done;
         }
     }
+    rec_codec = detect_codec(rec_data, rec_size);
 
     n_out = cur.entry_num;
     for (i = 0; i < cur.entry_num; i++) {
@@ -573,8 +692,15 @@ int main(int argc, char **argv)
         ents[i].type = le32(row + 8);
         ents[i].size = le32(row);
         ents[i].data = vb_entry_data(&cur, i);
-        if (ents[i].type == 1 && !platform_size)
+        if (ents[i].type == 1 && !plat_replaced) {
+            if (plat_raw) {
+                ents[i].data = plat_raw;
+                ents[i].size = (uint32_t)plat_size;
+                plat_replaced = 1;
+            }
             platform_size = ents[i].size;
+            plat_codec = detect_codec(ents[i].data, ents[i].size);
+        }
         if (ents[i].type == TYPE_RECOVERY && !replaced) {
             ents[i].data = rec_data;
             ents[i].size = rec_size;
@@ -582,6 +708,10 @@ int main(int argc, char **argv)
         } else if (ents[i].type != 1) {
             other_rd += ents[i].size;
         }
+    }
+    if (plat_raw && !plat_replaced) {
+        die_msg("current vendor_boot has no platform (type 1) entry for --platform-blob", NULL);
+        goto done;
     }
     if (!replaced) {
         if (n_out >= MAX_ENTRIES) {
@@ -708,15 +838,18 @@ int main(int argc, char **argv)
         goto done;
     printf("ok%s replaced_recovery=%u platform_bytes=%u recovery_bytes=%u "
            "other_ramdisk_bytes=%zu bootconfig_bytes=%u dtb_props_removed=%d "
-           "avb_footer_dropped=%d ramdisk_bytes=%zu budget_margin=%llu\n",
+           "avb_footer_dropped=%d ramdisk_bytes=%zu budget_margin=%llu "
+           "platform_codec=%s recovery_codec=%s\n",
            check_only ? " (check)" : "",
            replaced, platform_size, rec_size, other_rd, cur.bootconfig_size,
-           dtb_removed, avb_dropped, total_rd, budget - total_rd);
+           dtb_removed, avb_dropped, total_rd, budget - total_rd,
+           plat_codec, rec_codec);
     rc = RC_OK;
 
 done:
     free(cur_raw);
     free(uni_raw);
+    free(plat_raw);
     free(dtb);
     free(out);
     return rc;

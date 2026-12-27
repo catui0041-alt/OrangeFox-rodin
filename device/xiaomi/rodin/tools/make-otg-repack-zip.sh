@@ -57,6 +57,7 @@ VBPATCH="\${WORK}/rodin_vbpatch"
 REC_FILE="\${WORK}/\${REC_ENTRY}"
 CUR_IMG="\${WORK}/cur.img"
 NEW_IMG="\${WORK}/new.img"
+ACTIVE_IMG="\${WORK}/active_repacked.img"
 PATCH_LOG="\${WORK}/vbpatch.log"
 
 ui_print() {
@@ -83,11 +84,10 @@ esac
 
 SLOT="\$(getprop ro.boot.slot_suffix 2>/dev/null | tr -d '\r\n ')"
 case "\${SLOT}" in
-    _a|_b) ;;
-    *) SLOT="_a" ;;
+    _a) OTHER_SLOT="_b" ;;
+    _b) OTHER_SLOT="_a" ;;
+    *)  SLOT="_a"; OTHER_SLOT="_b" ;;
 esac
-SRC_BLOCK="/dev/block/by-name/vendor_boot\${SLOT}"
-[ -e "\${SRC_BLOCK}" ] || abort "Source partition not found: \${SRC_BLOCK}"
 
 rm -rf "\${WORK}" 2>/dev/null || true
 mkdir -p "\${WORK}" || abort "Failed to create \${WORK}"
@@ -97,28 +97,63 @@ unzip -p "\${ZIPFILE}" "tools/rodin_vbpatch" > "\${VBPATCH}" || abort "Failed to
 unzip -p "\${ZIPFILE}" "\${REC_ENTRY}" > "\${REC_FILE}" || abort "Failed to extract \${REC_ENTRY}"
 chmod 755 "\${VBPATCH}" || abort "Failed to chmod rodin_vbpatch"
 
-ui_print "Dumping current vendor_boot (\${SRC_BLOCK})..."
-dd if="\${SRC_BLOCK}" of="\${CUR_IMG}" bs=4096 || abort "Failed to dump \${SRC_BLOCK}"
+# Warn early if running kernel lacks CONFIG_RD_ZSTD=y and payload is .zst
+case "\${REC_ENTRY}" in
+    *.zst)
+        if [ -r /proc/config.gz ] && command -v gzip >/dev/null 2>&1; then
+            if ! gzip -dc /proc/config.gz 2>/dev/null | grep -q '^CONFIG_RD_ZSTD=y'; then
+                ui_print "WARN: running kernel config does not show CONFIG_RD_ZSTD=y"
+            fi
+        fi
+        ;;
+esac
 
-ui_print "Repacking custom vendor_boot for your current ROM/kernel..."
-"\${VBPATCH}" "\${CUR_IMG}" "\${REC_FILE}" "\${NEW_IMG}" --recovery-blob > "\${PATCH_LOG}" 2>&1
-RC=\$?
-if [ -f "\${PATCH_LOG}" ]; then
-    while IFS= read -r line; do
-        [ -n "\${line}" ] && ui_print "  \${line}"
-    done < "\${PATCH_LOG}"
-fi
-[ "\${RC}" -eq 0 ] || abort "rodin_vbpatch failed (exit \${RC}); vendor_boot was NOT modified."
-
-OUT_SZ="\$(wc -c < "\${NEW_IMG}" 2>/dev/null | tr -d ' \t\r\n')"
-[ "\${OUT_SZ}" = "\${EXPECTED_SIZE}" ] || abort "Unexpected repacked size: \${OUT_SZ} bytes (expected \${EXPECTED_SIZE})"
-
-WANT_SHA="\$(sha256sum "\${NEW_IMG}" | awk '{print \$1}')"
-
-flash_slot() {
-    SLOT_DEV="\$1"
-    [ -e "\${SLOT_DEV}" ] || abort "Partition not found: \${SLOT_DEV}"
+repack_and_flash_slot() {
+    TARGET_SUFFIX="\$1"
+    IS_ACTIVE="\$2"
+    SLOT_DEV="/dev/block/by-name/vendor_boot\${TARGET_SUFFIX}"
+    [ -e "\${SLOT_DEV}" ] || {
+        if [ "\${IS_ACTIVE}" = "1" ]; then
+            abort "Active partition not found: \${SLOT_DEV}"
+        fi
+        ui_print "WARN: inactive partition not found: \${SLOT_DEV} (skipped)"
+        return 0
+    }
     REAL_DEV="\$(readlink -f "\${SLOT_DEV}" 2>/dev/null || echo "\${SLOT_DEV}")"
+    SRC_READY=0
+    ui_print "Dumping \${SLOT_DEV}..."
+    if dd if="\${REAL_DEV}" of="\${CUR_IMG}" bs=4096 2>/dev/null; then
+        ui_print "Repacking custom vendor_boot\${TARGET_SUFFIX}..."
+        "\${VBPATCH}" "\${CUR_IMG}" "\${REC_FILE}" "\${NEW_IMG}" --recovery-blob > "\${PATCH_LOG}" 2>&1
+        RC=\$?
+        if [ -f "\${PATCH_LOG}" ]; then
+            while IFS= read -r line; do
+                [ -n "\${line}" ] && ui_print "  \${line}"
+            done < "\${PATCH_LOG}"
+        fi
+        if [ "\${RC}" -eq 0 ]; then
+            OUT_SZ="\$(wc -c < "\${NEW_IMG}" 2>/dev/null | tr -d ' \t\r\n')"
+            if [ "\${OUT_SZ}" = "\${EXPECTED_SIZE}" ]; then
+                SRC_READY=1
+            fi
+        fi
+    fi
+
+    if [ "\${SRC_READY}" -eq 0 ]; then
+        if [ "\${IS_ACTIVE}" = "1" ]; then
+            abort "Failed to dump/repack active slot \${SLOT_DEV}; vendor_boot was NOT modified."
+        fi
+        if [ -s "\${ACTIVE_IMG}" ]; then
+            ui_print "WARN: could not repack \${SLOT_DEV} independently; reusing active slot image"
+            cp -f "\${ACTIVE_IMG}" "\${NEW_IMG}" || abort "Failed copying active slot fallback image"
+        else
+            abort "No image available for \${SLOT_DEV}"
+        fi
+    elif [ "\${IS_ACTIVE}" = "1" ]; then
+        cp -f "\${NEW_IMG}" "\${ACTIVE_IMG}" || abort "Failed saving active repacked image"
+    fi
+
+    WANT_SHA="\$(sha256sum "\${NEW_IMG}" | awk '{print \$1}')"
     blockdev --setrw "\${REAL_DEV}" 2>/dev/null || true
     ui_print "Flashing \${SLOT_DEV} (\${REAL_DEV})..."
     if ! dd if="\${NEW_IMG}" of="\${REAL_DEV}" bs=4096 conv=fsync 2>/dev/null; then
@@ -130,17 +165,17 @@ flash_slot() {
     if [ -n "\${WANT_SHA}" ] && [ "\${GOT_SHA}" != "\${WANT_SHA}" ]; then
         SAVE_DIR="/sdcard/Download"
         if [ -d "\${SAVE_DIR}" ] && [ -w "\${SAVE_DIR}" ]; then
-            cp -f "\${NEW_IMG}" "\${SAVE_DIR}/OrangeFox-rodin-repacked\${SLOT}.img" 2>/dev/null || true
-            ui_print "Saved custom image to \${SAVE_DIR}/OrangeFox-rodin-repacked\${SLOT}.img"
+            cp -f "\${NEW_IMG}" "\${SAVE_DIR}/OrangeFox-rodin-repacked\${TARGET_SUFFIX}.img" 2>/dev/null || true
+            ui_print "Saved custom image to \${SAVE_DIR}/OrangeFox-rodin-repacked\${TARGET_SUFFIX}.img"
         fi
         abort "SHA-256 mismatch on \${SLOT_DEV} (UFS write-protect may be active). expected=\${WANT_SHA} got=\${GOT_SHA}"
     fi
     ui_print "  OK: \${SLOT_DEV} verified"
 }
 
-ui_print "Flashing custom vendor_boot to slots A and B..."
-flash_slot "/dev/block/by-name/vendor_boot_a"
-flash_slot "/dev/block/by-name/vendor_boot_b"
+ui_print "Repacking and flashing active slot \${SLOT}, then \${OTHER_SLOT}..."
+repack_and_flash_slot "\${SLOT}" "1"
+repack_and_flash_slot "\${OTHER_SLOT}" "0"
 
 rm -rf "\${WORK}" 2>/dev/null || true
 ui_print "Done! Reboot to recovery."

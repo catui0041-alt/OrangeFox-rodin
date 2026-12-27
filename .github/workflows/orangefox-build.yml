@@ -776,6 +776,8 @@ jobs:
             "$GITHUB_WORKSPACE/artifacts/"
           cp -f "$GITHUB_WORKSPACE/device-tree/tools/windows/rodin-flash-safety.bat" \
                 "$GITHUB_WORKSPACE/device-tree/tools/windows/rodin-flash-safety.ps1" \
+                "$GITHUB_WORKSPACE/device-tree/device/xiaomi/rodin/tools/rodin-repack.sh" \
+                "$GITHUB_WORKSPACE/vbpatch-bin/rodin_vbpatch" \
                 "$GITHUB_WORKSPACE/artifacts/"
           for f in \
             RODIN-ORANGEFOX-SHA256SUMS.txt \
@@ -893,7 +895,9 @@ jobs:
                        "RODIN-ORANGEFOX-BUILD.md",
                        "build-info.md",
                        "rodin-flash-safety.bat",
-                       "rodin-flash-safety.ps1"):
+                       "rodin-flash-safety.ps1",
+                       "rodin-repack.sh",
+                       "rodin_vbpatch"):
               files.append(artifacts / name)
           if not any(p.suffix == ".img" for p in files):
               raise SystemExit("no image files found for the release")
