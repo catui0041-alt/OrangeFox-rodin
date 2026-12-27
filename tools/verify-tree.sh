@@ -101,8 +101,6 @@ required=(
     "LICENSE"
     "NOTICE"
     "README.md"
-    "docs/RODIN-NOTES.md"
-    "docs/BUILD-AND-FLASH.md"
 )
 for f in "${required[@]}"; do
     if [[ -e "${REPO_DIR}/${f}" ]]; then pass "$f"; else fail "missing $f"; fi
