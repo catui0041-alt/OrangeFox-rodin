@@ -121,7 +121,11 @@ fun RodinRepackerApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var appLang by remember { mutableStateOf(AppLang.EN) }
+    val prefs = remember { context.getSharedPreferences("rodin_prefs", Context.MODE_PRIVATE) }
+    var appLang by remember {
+        val saved = prefs.getString("lang", "en") ?: "en"
+        mutableStateOf(AppLang.entries.firstOrNull { it.code == saved } ?: AppLang.EN)
+    }
     var showLangDialog by remember { mutableStateOf(false) }
     val s = stringsFor(appLang)
     val dir = if (appLang.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -286,6 +290,7 @@ fun RodinRepackerApp() {
                                         )
                                         .clickable {
                                             appLang = lang
+                                            prefs.edit().putString("lang", lang.code).apply()
                                             showLangDialog = false
                                         },
                                     color = if (selected) OrangePrimary.copy(alpha = 0.18f) else BgDark,

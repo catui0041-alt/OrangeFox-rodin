@@ -165,14 +165,16 @@ object RepackEngine {
             slot to backupDisplay
         }
 
-    suspend fun checkKernelZstd(): String = withContext(Dispatchers.IO) {
+    suspend fun checkKernelZstd(allowRoot: Boolean = false): String = withContext(Dispatchers.IO) {
         try {
             val cfgFile = File("/proc/config.gz")
             val stream = if (cfgFile.canRead()) {
                 GZIPInputStream(FileInputStream(cfgFile))
-            } else {
+            } else if (allowRoot) {
                 val p = ProcessBuilder("su", "-c", "cat /proc/config.gz").start()
                 GZIPInputStream(p.inputStream)
+            } else {
+                return@withContext "unknown"
             }
             stream.bufferedReader().useLines { lines ->
                 for (ln in lines) {
@@ -188,12 +190,13 @@ object RepackEngine {
 
     suspend fun fetchLatestRelease(repo: String = GITHUB_REPO): ReleaseInfo =
         withContext(Dispatchers.IO) {
-            fun openJson(urlStr: String): String {
+            fun openUrl(urlStr: String, acceptHeader: String? = null): String {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
                     readTimeout = 20_000
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "RodinRepacker/1.0")
+                    instanceFollowRedirects = true
+                    if (acceptHeader != null) setRequestProperty("Accept", acceptHeader)
+                    setRequestProperty("User-Agent", "RodinRepacker/1.2")
                 }
                 val code = conn.responseCode
                 if (code !in 200..299) {
@@ -222,7 +225,7 @@ object RepackEngine {
                 var expectedSha: String? = null
                 if (!sumsUrl.isNullOrBlank()) {
                     runCatching {
-                        val txt = openJson(sumsUrl)
+                        val txt = openUrl(sumsUrl)
                         txt.lines().forEach { line ->
                             if (line.trim().endsWith(OFOX_ASSET_NAME)) {
                                 expectedSha = line.trim().split(Regex("\\s+")).firstOrNull()
@@ -235,11 +238,11 @@ object RepackEngine {
 
             // Prefer releases/latest, fallback to latest 8 releases containing the asset
             runCatching {
-                val obj = JSONObject(openJson("https://api.github.com/repos/$repo/releases/latest"))
+                val obj = JSONObject(openUrl("https://api.github.com/repos/$repo/releases/latest", "application/vnd.github+json"))
                 parseRelease(obj)
             }.getOrNull()?.let { return@withContext it }
 
-            val arr = JSONArray(openJson("https://api.github.com/repos/$repo/releases?per_page=8"))
+            val arr = JSONArray(openUrl("https://api.github.com/repos/$repo/releases?per_page=8", "application/vnd.github+json"))
             for (i in 0 until arr.length()) {
                 parseRelease(arr.getJSONObject(i))?.let { return@withContext it }
             }
@@ -339,7 +342,7 @@ object RepackEngine {
         val recCodec = pOut.recoveryCodec
         val lz4Eof = pOut.lz4EofPadded
         val dtbRemoved = pOut.dtbPropsRemoved
-        val kzstd = checkKernelZstd()
+        val kzstd = checkKernelZstd(allowRoot = hasBackup)
 
         val lowReasons = mutableListOf<String>()
         val medReasons = mutableListOf<String>()
@@ -363,6 +366,8 @@ object RepackEngine {
 
         val savedPath = saveToDownloads(context, outTmp, OUTPUT_FILE_NAME)
         val digest = sha256(outTmp)
+        val outLen = outTmp.length()
+        outTmp.delete()
         val fullLog = buildString {
             appendLine("=== VendorBootPatcher (pure Kotlin) ===")
             appendLine(pOut.summaryLine)
@@ -373,7 +378,7 @@ object RepackEngine {
 
         RepackResult(
             savedDisplayPath = savedPath,
-            sizeBytes = outTmp.length(),
+            sizeBytes = outLen,
             sha256 = digest,
             readiness = readiness,
             readinessDetail = detail,
@@ -392,10 +397,26 @@ object RepackEngine {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val relPath = "${Environment.DIRECTORY_DOWNLOADS}/$OUTPUT_DIR_NAME/"
-            // Remove existing entry with same name in our folder
+            // Remove existing matching entry (by exact URI) so HyperOS/Android 10+
+            // overwrites cleanly instead of creating "OrangeFox-rodin-repacked (1).img".
             runCatching {
                 val sel = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
-                resolver.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, sel, arrayOf(displayName, relPath))
+                resolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    sel,
+                    arrayOf(displayName, relPath),
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(0)
+                        val oldUri = android.content.ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            id,
+                        )
+                        resolver.delete(oldUri, null, null)
+                    }
+                }
             }
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
