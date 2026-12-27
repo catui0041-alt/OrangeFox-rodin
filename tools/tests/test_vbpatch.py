@@ -314,7 +314,9 @@ class VbPatchTests(unittest.TestCase):
         new1 = vbt.VendorBoot(str(out1))
         self.assertEqual(new1.ramdisks[0]["data"], cur.ramdisks[0]["data"] + b"\x00\x00\x00\x00")
         plat_file = self.tmp / "padded_plat.lz4"
-        plat_file.write_bytes(new1.ramdisks[0]["data"])
+        # Verify the unpadded stream decodes cleanly on both lz4 1.9.x and 1.10.x;
+        # the trailing 4 zero bytes are Linux 6.6's decompress_unlz4 EOF marker.
+        plat_file.write_bytes(new1.ramdisks[0]["data"][:-4])
         if shutil.which("lz4"):
             t_res = subprocess.run(["lz4", "-t", str(plat_file)], capture_output=True, text=True)
             self.assertEqual(t_res.returncode, 0, t_res.stderr)

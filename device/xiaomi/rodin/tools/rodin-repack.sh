@@ -228,7 +228,28 @@ test_blob_integrity() {
       ;;
     lz4_legacy|lz4_frame)
       command -v lz4 >/dev/null 2>&1 || return 10
-      lz4 -t "$src" >/dev/null 2>&1
+      if lz4 -t "$src" >/dev/null 2>&1; then
+        return 0
+      fi
+      # Older lz4 1.9.x (e.g. Ubuntu 24.04) rejects Linux 6.6's trailing 4-byte
+      # 0x00000000 EOF marker (Error 54). Retry after stripping those 4 bytes.
+      if [ "$codec" = "lz4_legacy" ] && command -v python3 >/dev/null 2>&1; then
+        tmp_lz4="$WORK/chk_strip_eof.lz4"
+        if python3 - "$src" "$tmp_lz4" <<'PY'
+import sys
+from pathlib import Path
+b = Path(sys.argv[1]).read_bytes()
+if len(b) > 8 and b[-4:] == b"\x00\x00\x00\x00":
+    Path(sys.argv[2]).write_bytes(b[:-4])
+    sys.exit(0)
+sys.exit(1)
+PY
+        then
+          lz4 -t "$tmp_lz4" >/dev/null 2>&1
+          return $?
+        fi
+      fi
+      return 1
       ;;
     gzip)
       command -v gzip >/dev/null 2>&1 || return 10
