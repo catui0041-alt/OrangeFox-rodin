@@ -172,20 +172,11 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: Download rodin_vbpatch binary
-        uses: actions/download-artifact@v4
-        with:
-          name: rodin-vbpatch-aarch64
-          path: ${{ github.workspace }}/vbpatch-bin
-
-      - name: Stage native binary and build Rodin-Repacker.apk
+      - name: Build Rodin-Repacker.apk (pure Kotlin patcher)
         shell: bash
         run: |
           set -euo pipefail
-          jni_dir="app/rodin-repacker/app/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$jni_dir" out
-          cp -f "$GITHUB_WORKSPACE/vbpatch-bin/rodin_vbpatch" "$jni_dir/librodin_vbpatch.so"
-          chmod 755 "$jni_dir/librodin_vbpatch.so"
+          mkdir -p out
 
           ks="$GITHUB_WORKSPACE/rodin-release.jks"
           keytool -genkeypair -v \
@@ -203,7 +194,6 @@ jobs:
 
           apk_src="app/rodin-repacker/app/build/outputs/apk/release/app-release.apk"
           test -s "$apk_src"
-          unzip -l "$apk_src" | grep -q 'lib/arm64-v8a/librodin_vbpatch.so'
           cp -f "$apk_src" out/Rodin-Repacker.apk
           ls -lh out/Rodin-Repacker.apk
 

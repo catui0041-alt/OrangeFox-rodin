@@ -37,11 +37,13 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -119,9 +121,10 @@ fun RodinRepackerApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var isArabic by remember { mutableStateOf(Locale.getDefault().language.startsWith("ar")) }
-    val s = if (isArabic) ArabicStrings else EnglishStrings
-    val dir = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
+    var appLang by remember { mutableStateOf(AppLang.EN) }
+    var showLangDialog by remember { mutableStateOf(false) }
+    val s = stringsFor(appLang)
+    val dir = if (appLang.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     var step by remember { mutableIntStateOf(1) }
     var busy by remember { mutableStateOf(false) }
@@ -242,18 +245,66 @@ fun RodinRepackerApp() {
                 Surface(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { isArabic = !isArabic },
+                        .border(1.dp, CardBorder, RoundedCornerShape(12.dp))
+                        .clickable { showLangDialog = true },
                     color = CardDark,
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text(
-                        text = s.langToggle,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = OrangeLight,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Language, null, tint = OrangeLight, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = appLang.code.uppercase(Locale.ROOT),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = OrangeLight,
+                        )
+                    }
                 }
+            }
+
+            if (showLangDialog) {
+                AlertDialog(
+                    onDismissRequest = { showLangDialog = false },
+                    containerColor = CardDark,
+                    title = { Text(s.chooseLanguage, color = Color.White, fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AppLang.entries.forEach { lang ->
+                                val selected = lang == appLang
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .border(
+                                            1.dp,
+                                            if (selected) OrangePrimary else CardBorder,
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable {
+                                            appLang = lang
+                                            showLangDialog = false
+                                        },
+                                    color = if (selected) OrangePrimary.copy(alpha = 0.18f) else BgDark,
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(lang.label, color = Color.White, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                                        Text(lang.code.uppercase(Locale.ROOT), color = if (selected) OrangeLight else TextMuted, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                )
             }
 
             Spacer(Modifier.height(24.dp))

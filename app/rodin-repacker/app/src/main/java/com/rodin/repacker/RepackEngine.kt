@@ -132,31 +132,19 @@ object RepackEngine {
 
     suspend fun inspectImage(context: Context, file: File): ImageInfo =
         withContext(Dispatchers.IO) {
-            val tool = vbpatchFile(context)
-            val (rc, out) = runProcess(listOf(tool.absolutePath, "--inspect", file.absolutePath))
-            if (rc != 0) throw IllegalStateException(out.ifBlank { "inspect failed ($rc)" })
-
-            fun kv(line: String, key: String): String {
-                val prefix = "$key="
-                return line.split(Regex("\\s+")).firstOrNull { it.startsWith(prefix) }
-                    ?.removePrefix(prefix).orEmpty()
-            }
-
-            val lines = out.lines()
-            val hdr = lines.firstOrNull().orEmpty()
-            val pLine = lines.firstOrNull { it.contains("type=1 ") }.orEmpty()
-            val rLine = lines.firstOrNull { it.contains("type=2 ") }.orEmpty()
-
+            val info = VendorBootPatcher.inspect(file)
+            val plat = info.entries.firstOrNull { it.type == 1 }
+            val rec = info.entries.firstOrNull { it.type == 2 }
             ImageInfo(
-                sizeBytes = kv(hdr, "size").toLongOrNull() ?: file.length(),
-                ramdiskBytes = kv(hdr, "ramdisk_bytes").toLongOrNull() ?: 0L,
-                platformBytes = kv(pLine, "size").toLongOrNull() ?: 0L,
-                platformCodec = kv(pLine, "codec").ifBlank { "unknown" },
-                recoveryBytes = kv(rLine, "size").toLongOrNull() ?: 0L,
-                recoveryCodec = kv(rLine, "codec").ifBlank { "unknown" },
-                bootconfigBytes = kv(hdr, "bootconfig_bytes").toLongOrNull() ?: 0L,
-                avbFooter = kv(hdr, "avb_footer") == "1",
-                rawInspect = out,
+                sizeBytes = info.sizeBytes,
+                ramdiskBytes = info.ramdiskBytes,
+                platformBytes = plat?.size?.toLong() ?: 0L,
+                platformCodec = plat?.codec ?: "unknown",
+                recoveryBytes = rec?.size?.toLong() ?: 0L,
+                recoveryCodec = rec?.codec ?: "unknown",
+                bootconfigBytes = info.bootconfigBytes,
+                avbFooter = info.avbFooter,
+                rawInspect = info.rawSummary,
             )
         }
 
@@ -335,35 +323,22 @@ object RepackEngine {
         hasBackup: Boolean,
         onStatus: (String) -> Unit,
     ): RepackResult = withContext(Dispatchers.IO) {
-        val tool = vbpatchFile(context)
         val outTmp = File(workDir(context), OUTPUT_FILE_NAME)
         outTmp.delete()
 
         onStatus("repack")
-        val (rc, out) = runProcess(listOf(tool.absolutePath, curImg.absolutePath, recImg.absolutePath, outTmp.absolutePath))
-        if (rc != 0) {
-            throw IllegalStateException(out.ifBlank { "rodin_vbpatch failed (exit $rc)" })
-        }
+        val pOut = VendorBootPatcher.repack(curImg, recImg, outTmp)
         if (!outTmp.exists() || outTmp.length() != EXPECTED_SIZE) {
             throw IllegalStateException("Unexpected output size: ${outTmp.length()} bytes")
         }
 
         onStatus("verify")
-        val (irc, iout) = runProcess(listOf(tool.absolutePath, "--inspect", outTmp.absolutePath))
-        if (irc != 0) {
-            throw IllegalStateException("Post-write inspect failed: $iout")
-        }
-
-        val okLine = out.lines().firstOrNull { it.startsWith("ok") }.orEmpty()
-        fun kv(key: String): String =
-            okLine.split(Regex("\\s+")).firstOrNull { it.startsWith("$key=") }
-                ?.removePrefix("$key=").orEmpty()
-
-        val rdBytes = kv("ramdisk_bytes").toLongOrNull() ?: 0L
-        val platCodec = kv("platform_codec").ifBlank { "unknown" }
-        val recCodec = kv("recovery_codec").ifBlank { "unknown" }
-        val lz4Eof = kv("lz4_eof_padded").toIntOrNull() ?: 0
-        val dtbRemoved = kv("dtb_props_removed").toIntOrNull() ?: 0
+        val postInspect = VendorBootPatcher.inspect(outTmp)
+        val rdBytes = pOut.ramdiskBytes
+        val platCodec = pOut.platformCodec
+        val recCodec = pOut.recoveryCodec
+        val lz4Eof = pOut.lz4EofPadded
+        val dtbRemoved = pOut.dtbPropsRemoved
         val kzstd = checkKernelZstd()
 
         val lowReasons = mutableListOf<String>()
@@ -389,10 +364,10 @@ object RepackEngine {
         val savedPath = saveToDownloads(context, outTmp, OUTPUT_FILE_NAME)
         val digest = sha256(outTmp)
         val fullLog = buildString {
-            appendLine("=== rodin_vbpatch ===")
-            appendLine(out)
+            appendLine("=== VendorBootPatcher (pure Kotlin) ===")
+            appendLine(pOut.summaryLine)
             appendLine("=== post-write inspect ===")
-            appendLine(iout)
+            appendLine(postInspect.rawSummary)
             appendLine("kernel_zstd=$kzstd")
         }
 
