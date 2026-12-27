@@ -839,11 +839,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: rodin-build-${{ github.run_number }}-${{ github.run_attempt }}
-          RELEASE_TITLE: OrangeFox rodin build ${{ github.run_number }} (attempt ${{ github.run_attempt }})
+          RELEASE_TITLE: OrangeFox R12.0 Unofficial for rodin (Build ${{ github.run_number }})
           BUILD_INFO: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import hashlib
           import json
           import os
           import urllib.parse
@@ -861,7 +862,56 @@ jobs:
               "Accept": "application/vnd.github+json",
               "X-GitHub-Api-Version": "2022-11-28",
           }
-          body = (artifacts / "build-info.md").read_text(encoding="utf-8")
+
+          # Ensure SHA256SUMS covers rodin-repack.sh and rodin_vbpatch too.
+          sums_path = artifacts / "RODIN-ORANGEFOX-SHA256SUMS.txt"
+          existing_sums = sums_path.read_text(encoding="utf-8") if sums_path.is_file() else ""
+          extra_lines = []
+          for extra_name in ("rodin-repack.sh", "rodin_vbpatch"):
+              extra_file = artifacts / extra_name
+              if extra_file.is_file() and f"  {extra_name}" not in existing_sums:
+                  digest = hashlib.sha256(extra_file.read_bytes()).hexdigest()
+                  extra_lines.append(f"{digest}  {extra_name}")
+          if extra_lines:
+              sep = "" if (not existing_sums or existing_sums.endswith("\n")) else "\n"
+              sums_path.write_text(existing_sums + sep + "\n".join(extra_lines) + "\n", encoding="utf-8")
+
+          body = """## OrangeFox R12.0 (Unofficial) — Xiaomi POCO X7 Pro / Redmi Turbo 4 (`rodin`)
+
+          ### Supported ROMs & Kernels (Universal Image — 1,617 Modules)
+          - **HyperOS 3 / 4** (Global & CN — Android 15 / 6.6.89 & OS4 baseline)
+          - **AOSP 16 / 17 & OSS 16 / 17**
+          - **LineageOS 24 & Halcyon**
+          - **Infinity X** (`6.6.165`) & **RedPanda** (`6.18.68`)
+
+          ### Release Files
+          - `OrangeFox-rodin-Universal-AVB-DISABLED.img` — Flash via Fastboot (when `vbmeta` verification is disabled)
+          - `OrangeFox-rodin-Universal-AVB-ENABLED.img` — Unsigned AVB hash-footer variant
+          - `OrangeFox-rodin-Universal-OTG-Repack.zip` — Slim recovery-flashable ZIP (~27 MiB, no bundled `vendor_boot.img`); preserves your ROM/kernel modules, DTB, bootconfig, and cmdline
+          - `rodin-repack.sh` + `rodin_vbpatch` — Standalone custom `vendor_boot` repacker (Termux / MT Manager) with pre-flight inspection, `CONFIG_RD_ZSTD` check, HyperOS auto-sanitization, silent CPIO audit, and `HIGH`/`MEDIUM`/`LOW` readiness verdict
+          - `RODIN-ORANGEFOX-SHA256SUMS.txt` — SHA-256 checksums for all release files
+
+          ### Installation Methods
+          **Method 1 — Fastboot**
+          ```bash
+          fastboot flash vendor_boot OrangeFox-rodin-Universal-AVB-DISABLED.img
+          fastboot reboot recovery
+          ```
+
+          **Method 2 — Slim OTG-Repack ZIP (From Recovery)**
+          Flash `OrangeFox-rodin-Universal-OTG-Repack.zip` via OTG or ADB sideload.
+
+          **Method 3 — Custom ROM / Kernel Repack (`rodin-repack.sh`)**
+          Place `rodin-repack.sh`, `rodin_vbpatch`, and `OrangeFox-rodin-Universal-AVB-DISABLED.img` in `/sdcard/Download/` and run:
+          ```bash
+          sh /sdcard/Download/rodin-repack.sh
+          ```
+          Then flash the generated `OrangeFox-rodin-repacked_<slot>.img` via Fastboot.
+
+          > **Note:** On `rodin`, the bootloader write-protects `vendor_boot` while Android is booted (`UFS Sense Key 0x7 / ASC 0x27`), so flashing from inside booted Android apps is blocked by hardware. Always keep a stock `vendor_boot` backup before flashing.
+          """
+          body = "\n".join(line[10:] if line.startswith("          ") else line for line in body.splitlines()).strip() + "\n"
+
           create = urllib.request.Request(
               f"{api}/releases",
               data=json.dumps({
@@ -886,18 +936,11 @@ jobs:
 
           files = []
           for pattern in ("OrangeFox-rodin-*.img",
-                          "OrangeFox-rodin-*.img.sha256",
-                          "OrangeFox-rodin-*.zip",
-                          "OrangeFox-rodin-*.zip.sha256"):
+                          "OrangeFox-rodin-*.zip"):
               files.extend(sorted(artifacts.glob(pattern)))
-          for name in ("RODIN-ORANGEFOX-SHA256SUMS.txt",
-                       "RODIN-ORANGEFOX-OUTPUTS.tsv",
-                       "RODIN-ORANGEFOX-BUILD.md",
-                       "build-info.md",
-                       "rodin-flash-safety.bat",
-                       "rodin-flash-safety.ps1",
-                       "rodin-repack.sh",
-                       "rodin_vbpatch"):
+          for name in ("rodin-repack.sh",
+                       "rodin_vbpatch",
+                       "RODIN-ORANGEFOX-SHA256SUMS.txt"):
               files.append(artifacts / name)
           if not any(p.suffix == ".img" for p in files):
               raise SystemExit("no image files found for the release")
