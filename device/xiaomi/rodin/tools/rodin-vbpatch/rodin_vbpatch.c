@@ -486,9 +486,31 @@ static const uint8_t *vb_entry_data(const vb_t *vb, uint32_t i)
     return vb->raw + PAGE + le32(vb_row(vb, i) + 4);
 }
 
+static int lz4_legacy_needs_eof(const uint8_t *p, size_t n)
+{
+    size_t pos = 4;
+
+    if (n < 4 || p[0] != 0x02 || p[1] != 0x21 || p[2] != 0x4C || p[3] != 0x18)
+        return 0;
+    while (pos + 4 <= n) {
+        uint32_t csz = le32(p + pos);
+
+        pos += 4;
+        if (csz == 0x184C2102u)
+            continue;
+        if (csz == 0)
+            return 0;
+        if (csz > n - pos)
+            return 0;
+        pos += csz;
+    }
+    return pos == n;
+}
+
 typedef struct {
     const uint8_t *data;
     uint32_t size, type;
+    uint8_t pad_eof;
     const uint8_t *row; /* NULL for the appended recovery entry */
 } ent_t;
 
@@ -594,7 +616,7 @@ int main(int argc, char **argv)
     const uint8_t *rec_data = NULL;
     const char *plat_path = NULL, *plat_codec = "none", *rec_codec = "none";
     uint32_t rec_size = 0, i, n_out, replaced = 0, plat_replaced = 0, platform_size = 0;
-    int dtb_removed = 0, avb_dropped = 0, check_only = 0, raw_rec = 0, rc = RC_ERR;
+    int dtb_removed = 0, avb_dropped = 0, lz4_eof_padded = 0, check_only = 0, raw_rec = 0, rc = RC_ERR;
     vb_t cur, uni, chk;
     ent_t ents[MAX_ENTRIES + 1];
     int a;
@@ -691,6 +713,7 @@ int main(int argc, char **argv)
         ents[i].row = row;
         ents[i].type = le32(row + 8);
         ents[i].size = le32(row);
+        ents[i].pad_eof = 0;
         ents[i].data = vb_entry_data(&cur, i);
         if (ents[i].type == 1 && !plat_replaced) {
             if (plat_raw) {
@@ -722,15 +745,28 @@ int main(int argc, char **argv)
         ents[n_out].type = TYPE_RECOVERY;
         ents[n_out].data = rec_data;
         ents[n_out].size = rec_size;
+        ents[n_out].pad_eof = 0;
         n_out++;
     }
+    for (i = 0; i + 1 < n_out; i++) {
+        if (!strcmp(detect_codec(ents[i].data, ents[i].size), "lz4_legacy") &&
+            strcmp(detect_codec(ents[i + 1].data, ents[i + 1].size), "lz4_legacy") != 0 &&
+            lz4_legacy_needs_eof(ents[i].data, ents[i].size)) {
+            ents[i].pad_eof = 4;
+            lz4_eof_padded++;
+            if (ents[i].type == 1)
+                platform_size += 4;
+        }
+    }
     for (i = 0; i < n_out; i++) {
-        if ((uint64_t)total_rd + ents[i].size > UINT32_MAX) {
+        uint64_t esz = (uint64_t)ents[i].size + ents[i].pad_eof;
+
+        if (esz > UINT32_MAX || (uint64_t)total_rd + esz > UINT32_MAX) {
             die_msg("combined ramdisk size exceeds uint32 limit", NULL);
             rc = RC_NOFIT;
             goto done;
         }
-        total_rd += ents[i].size;
+        total_rd += (size_t)esz;
     }
 
     if (dtb_patch(cur_raw + cur.dtb_start, cur.dtb_delta + cur.dtb_size, &dtb,
@@ -817,9 +853,9 @@ int main(int argc, char **argv)
             memcpy(row + ENTRY_NAME_OFF, "recovery", 8);
             put_le32(row + 8, TYPE_RECOVERY);
         }
-        put_le32(row, ents[i].size);
+        put_le32(row, ents[i].size + ents[i].pad_eof);
         put_le32(row + 4, (uint32_t)(pos - PAGE));
-        pos += ents[i].size;
+        pos += (size_t)ents[i].size + ents[i].pad_eof;
     }
     memcpy(out + dtb_start, dtb, dtb_len);
     if (cur.bootconfig_size)
@@ -839,11 +875,11 @@ int main(int argc, char **argv)
     printf("ok%s replaced_recovery=%u platform_bytes=%u recovery_bytes=%u "
            "other_ramdisk_bytes=%zu bootconfig_bytes=%u dtb_props_removed=%d "
            "avb_footer_dropped=%d ramdisk_bytes=%zu budget_margin=%llu "
-           "platform_codec=%s recovery_codec=%s\n",
+           "platform_codec=%s recovery_codec=%s lz4_eof_padded=%d\n",
            check_only ? " (check)" : "",
            replaced, platform_size, rec_size, other_rd, cur.bootconfig_size,
            dtb_removed, avb_dropped, total_rd, budget - total_rd,
-           plat_codec, rec_codec);
+           plat_codec, rec_codec, lz4_eof_padded);
     rc = RC_OK;
 
 done:

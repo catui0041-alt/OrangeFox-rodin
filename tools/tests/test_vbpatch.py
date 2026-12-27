@@ -303,6 +303,28 @@ class VbPatchTests(unittest.TestCase):
                 self.assertIn("Auto-sanitized HyperOS platform", res.stdout)
             self.assertNotIn("conflicting HyperOS recovery files remain", res.stdout)
 
+    def test_lz4_legacy_platform_padded_before_zstd_recovery(self) -> None:
+        cur = vbt.VendorBoot(str(self.stock["aosp16"]))
+        zst_rec = self.tmp / "rec_zstd.bin"
+        zst_rec.write_bytes(b"\x28\xb5\x2f\xfd" + b"Z" * 8192)
+        res1, out1 = self.run_tool(self.stock["aosp16"], zst_rec, "--recovery-blob")
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        self.assertIn("lz4_eof_padded=1", res1.stdout)
+        first_bytes = out1.read_bytes()
+        new1 = vbt.VendorBoot(str(out1))
+        self.assertEqual(new1.ramdisks[0]["data"], cur.ramdisks[0]["data"] + b"\x00\x00\x00\x00")
+        plat_file = self.tmp / "padded_plat.lz4"
+        plat_file.write_bytes(new1.ramdisks[0]["data"])
+        t_res = subprocess.run(["lz4", "-t", str(plat_file)], capture_output=True, text=True)
+        self.assertEqual(t_res.returncode, 0, t_res.stderr)
+
+        first_img = self.tmp / "first_zstd.img"
+        first_img.write_bytes(first_bytes)
+        res2, out2 = self.run_tool(first_img, zst_rec, "--recovery-blob")
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertIn("lz4_eof_padded=0", res2.stdout)
+        self.assertEqual(out2.read_bytes(), first_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()

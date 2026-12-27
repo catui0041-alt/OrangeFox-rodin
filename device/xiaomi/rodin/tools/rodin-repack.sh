@@ -126,29 +126,25 @@ detect_blob_codec() {
 }
 
 detect_kernel_zstd() {
-  cfg=""
+  z_out=""
   if [ -r /proc/config.gz ]; then
     if command -v gzip >/dev/null 2>&1; then
-      cfg=$(gzip -dc /proc/config.gz 2>/dev/null || true)
+      z_out=$(gzip -dc /proc/config.gz 2>/dev/null | grep -m1 -E '^(CONFIG_RD_ZSTD=y|# CONFIG_RD_ZSTD is not set)$' || true)
     elif command -v zcat >/dev/null 2>&1; then
-      cfg=$(zcat /proc/config.gz 2>/dev/null || true)
+      z_out=$(zcat /proc/config.gz 2>/dev/null | grep -m1 -E '^(CONFIG_RD_ZSTD=y|# CONFIG_RD_ZSTD is not set)$' || true)
     fi
   elif [ -e /proc/config.gz ]; then
     if command -v gzip >/dev/null 2>&1; then
-      cfg=$(need_root_cmd "cat /proc/config.gz" 2>/dev/null | gzip -dc 2>/dev/null || true)
+      z_out=$(need_root_cmd "cat /proc/config.gz" 2>/dev/null | gzip -dc 2>/dev/null | grep -m1 -E '^(CONFIG_RD_ZSTD=y|# CONFIG_RD_ZSTD is not set)$' || true)
     elif command -v zcat >/dev/null 2>&1; then
-      cfg=$(need_root_cmd "cat /proc/config.gz" 2>/dev/null | zcat 2>/dev/null || true)
+      z_out=$(need_root_cmd "cat /proc/config.gz" 2>/dev/null | zcat 2>/dev/null | grep -m1 -E '^(CONFIG_RD_ZSTD=y|# CONFIG_RD_ZSTD is not set)$' || true)
     fi
   fi
-  if [ -z "$cfg" ]; then
-    echo "unknown"
-    return
-  fi
-  if printf '%s\n' "$cfg" | grep -q '^CONFIG_RD_ZSTD=y'; then
-    echo "yes"
-  else
-    echo "no"
-  fi
+  case "$z_out" in
+    CONFIG_RD_ZSTD=y) echo "yes" ;;
+    *"CONFIG_RD_ZSTD is not set"*) echo "no" ;;
+    *) echo "unknown" ;;
+  esac
 }
 
 kv_get() {
