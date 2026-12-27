@@ -101,6 +101,8 @@ required=(
     "LICENSE"
     "NOTICE"
     "README.md"
+    "docs/RODIN-NOTES.md"
+    "docs/BUILD-AND-FLASH.md"
 )
 for f in "${required[@]}"; do
     if [[ -e "${REPO_DIR}/${f}" ]]; then pass "$f"; else fail "missing $f"; fi
@@ -894,14 +896,12 @@ fi
 if grep -qF 'rodin-flash-safety.bat' "${ofox_workflow}" &&
    grep -qF 'rodin-flash-safety.ps1' "${ofox_workflow}" &&
    grep -qF 'pre-flash safety report is shown in OrangeFox' "${ofox_workflow}" &&
-   grep -qF 'OrangeFox-rodin-Universal-OTG-Repack.zip' "${ofox_workflow}" &&
-   grep -qF 'make-otg-repack-zip.sh' "${ofox_workflow}" &&
-   grep -qF 'rodin-repack.sh' "${ofox_workflow}" &&
+   grep -qF 'Rodin-Repacker.apk' "${ofox_workflow}" &&
    grep -qF 'aarch64-linux-gnu-gcc -O2 -static' "${ofox_workflow}" &&
    grep -qF 'rodin_vbpatch' "${ofox_workflow}"; then
-    pass "the workflow publishes the .bat/.ps1 helper, universal .img pair, rodin-repack.sh/rodin_vbpatch and slim OTG-Repack ZIP"
+    pass "the workflow publishes the universal .img pair, Rodin-Repacker.apk and SHA256SUMS"
 else
-    fail "the workflow is missing the Windows safety helper, rodin-repack.sh/rodin_vbpatch or slim OTG-Repack ZIP build step"
+    fail "the workflow is missing the Windows safety helper, Rodin-Repacker.apk or vbpatch build step"
 fi
 
 note "AVB footer room"

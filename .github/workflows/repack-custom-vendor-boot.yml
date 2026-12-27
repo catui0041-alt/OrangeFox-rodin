@@ -1,0 +1,144 @@
+name: Repack Custom vendor_boot
+
+on:
+  workflow_dispatch:
+    inputs:
+      vendor_boot_url:
+        description: Direct HTTPS link to your stock vendor_boot.img
+        required: true
+        type: string
+      recovery_release:
+        description: OrangeFox release tag (default latest)
+        required: false
+        default: latest
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  repack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl gcc lz4 zstd python3
+
+      - name: Compile rodin_vbpatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcc -O2 -Wall -Wextra -Werror \
+            -o rodin_vbpatch \
+            device/xiaomi/rodin/tools/rodin-vbpatch/rodin_vbpatch.c
+          chmod 755 rodin_vbpatch
+
+      - name: Download user vendor_boot.img
+        shell: bash
+        env:
+          VB_URL: ${{ inputs.vendor_boot_url }}
+        run: |
+          set -euo pipefail
+          curl -fSL --retry 3 -A "RodinRepacker-CI/1.0" -o vendor_boot.img "$VB_URL"
+          test -s vendor_boot.img
+          magic="$(head -c 8 vendor_boot.img)"
+          if [ "$magic" != "VNDRBOOT" ]; then
+            echo "::error::Downloaded file is not a valid vendor_boot.img (magic='$magic'). Check your direct download link."
+            exit 1
+          fi
+          ls -lh vendor_boot.img
+
+      - name: Download OrangeFox Universal image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_TAG: ${{ inputs.recovery_release || 'latest' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["REL_TAG"].strip()
+          asset_name = "OrangeFox-rodin-Universal-AVB-DISABLED.img"
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "RodinRepacker-CI/1.0",
+          }
+
+          def get_json(url):
+              with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as r:
+                  return json.load(r)
+
+          if tag == "latest":
+              rel = get_json(f"https://api.github.com/repos/{repo}/releases/latest")
+          else:
+              rel = get_json(f"https://api.github.com/repos/{repo}/releases/tags/{tag}")
+
+          dl_url = None
+          for a in rel.get("assets", []):
+              if a.get("name") == asset_name:
+                  dl_url = a.get("browser_download_url")
+                  break
+          if not dl_url:
+              raise SystemExit(f"Release {rel.get('tag_name')} does not contain {asset_name}")
+          print(f"Downloading {asset_name} from {rel.get('tag_name')}...")
+          with urllib.request.urlopen(urllib.request.Request(dl_url, headers={"User-Agent": "RodinRepacker-CI/1.0"}), timeout=300) as r:
+              with open(asset_name, "wb") as fh:
+                  while True:
+                      chunk = r.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      fh.write(chunk)
+          PY
+          ls -lh OrangeFox-rodin-Universal-AVB-DISABLED.img
+
+      - name: Repack custom vendor_boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          sh device/xiaomi/rodin/tools/rodin-repack.sh \
+            --input vendor_boot.img \
+            --recovery OrangeFox-rodin-Universal-AVB-DISABLED.img \
+            --vbpatch ./rodin_vbpatch \
+            --out out/OrangeFox-rodin-repacked.img \
+            | tee out/repack-report.txt
+          test "$(stat -c %s out/OrangeFox-rodin-repacked.img)" -eq 67108864
+          ( cd out && sha256sum OrangeFox-rodin-repacked.img > SHA256SUMS.txt )
+          readiness="$(grep 'Readiness:' out/repack-report.txt | head -n 1 || true)"
+          sha="$(cut -d' ' -f1 out/SHA256SUMS.txt)"
+          {
+            echo "## Custom OrangeFox vendor_boot Ready"
+            echo ""
+            echo "- **File:** \`OrangeFox-rodin-repacked.img\` (64.00 MiB)"
+            echo "- **SHA-256:** \`${sha}\`"
+            echo "- **${readiness}**"
+            echo ""
+            echo "### Flash Command"
+            echo "\`\`\`bash"
+            echo "fastboot flash vendor_boot OrangeFox-rodin-repacked.img"
+            echo "fastboot reboot recovery"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload repacked artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-rodin-repacked
+          path: |
+            out/OrangeFox-rodin-repacked.img
+            out/SHA256SUMS.txt
+            out/repack-report.txt
+          retention-days: 7

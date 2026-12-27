@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle outer chip ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,26 H74 A8,8 0 0,1 82,34 V74 A8,8 0 0,1 74,82 H34 A8,8 0 0,1 26,74 V34 A8,8 0 0,1 34,26 Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#66FF9E40" />
+
+    <!-- Geometric OrangeFox-inspired emblem -->
+    <path android:pathData="M54,30 L64,41 L71,33 L73,53 L54,75 L35,53 L37,33 L44,41 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="75"
+                android:startX="54"
+                android:startY="30"
+                android:type="linear">
+                <item android:color="#FFFFB74D" android:offset="0.0" />
+                <item android:color="#FFFF6D00" android:offset="0.55" />
+                <item android:color="#FFD84315" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner white geometric facets -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.92"
+        android:pathData="M54,48 L63,56 L54,67 L45,56 Z" />
+
+    <!-- Lightning/flash accent at center -->
+    <path
+        android:fillColor="#FFFF6D00"
+        android:pathData="M55.5,51 L51,57.5 H54.2 L52.5,63.5 L57,57 H53.8 Z" />
+
+    <!-- Small ear highlights -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.85"
+        android:pathData="M39,37 L42,41 L38.5,43 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.85"
+        android:pathData="M69,37 L66,41 L69.5,43 Z" />
+</vector>

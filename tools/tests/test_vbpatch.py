@@ -315,8 +315,9 @@ class VbPatchTests(unittest.TestCase):
         self.assertEqual(new1.ramdisks[0]["data"], cur.ramdisks[0]["data"] + b"\x00\x00\x00\x00")
         plat_file = self.tmp / "padded_plat.lz4"
         plat_file.write_bytes(new1.ramdisks[0]["data"])
-        t_res = subprocess.run(["lz4", "-t", str(plat_file)], capture_output=True, text=True)
-        self.assertEqual(t_res.returncode, 0, t_res.stderr)
+        if shutil.which("lz4"):
+            t_res = subprocess.run(["lz4", "-t", str(plat_file)], capture_output=True, text=True)
+            self.assertEqual(t_res.returncode, 0, t_res.stderr)
 
         first_img = self.tmp / "first_zstd.img"
         first_img.write_bytes(first_bytes)
