@@ -211,10 +211,11 @@ BOOT_SECURITY_PATCH := $(PLATFORM_SECURITY_PATCH)
 TARGET_USES_LOGD := true
 TWRP_INCLUDE_LOGCAT := true
 
-# TW_DRM_BLANK_KEEP_PIPELINE is not implemented in the pinned fox_16.0
-# build/soong or minuitwrp/graphics_drm.cpp. It is not a build flag we can turn
-# on here; it requires an independent implementation plus a measured panel
-# failure. Keep the stock blanktimer state machine until then.
+# Keep the DRM CRTC pipeline alive on screen timeout so mediatek-drm does not
+# fire mi_disp_notifier blank and suspend goodix_ts/focaltech_ts (which leaves
+# touch dead after wake with "Could not find obj_id = 39" / "ret=-22" in
+# recovery.log). Backlight still dims 1000 -> 5 -> 0 to save battery & OLED.
+TW_NO_SCREEN_BLANK := true
 
 PRODUCT_SOONG_NAMESPACES += $(DEVICE_PATH)
 
