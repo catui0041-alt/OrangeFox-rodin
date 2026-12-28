@@ -848,6 +848,225 @@ print(f"STATUS=patched moved_kos={moved_kos} script_patched={script_patched} inj
 PY
 }
 
+build_universal_base_cpio() {
+  uni_plat_cpio="$1"
+  user_plat_cpio="$2"
+  out_plat_cpio="$3"
+  overlay_dir="${4:-}"
+  python3 - "$uni_plat_cpio" "$user_plat_cpio" "$out_plat_cpio" "$overlay_dir" <<'PY'
+import re, stat, struct, sys
+from pathlib import Path
+
+CPIO_MAGICS = (b"070701", b"070702")
+FSTAB_RE = re.compile(r"^first_stage_ramdisk/(?:.+/)?fstab\.[^/]+$")
+WANT_HOS = "first_stage_ramdisk/fstab.mt6899"
+WANT_AOSP = "first_stage_ramdisk/system/etc/fstab.mt6899"
+ARM64_PACIASP = bytes.fromhex("3f2303d5")
+ARM64_BTI_C = bytes.fromhex("5f2403d5")
+ARM64_RET_ZERO = bytes.fromhex("00008052c0035fd6")
+MODULE_TARGETS = {
+    "scp.ko": ("init_module",),
+    "goodix_core_rodin.ko": ("scp_tp_get_reserve_mem", "scp_tp_ipi_send", "scp_tp_sendparam", "scp_tp_init", "scp_tp_exit", "scp_tp_switch"),
+    "focaltech_touch_rodin.ko": ("scp_tp_get_reserve_mem", "scp_tp_ipi_send", "scp_tp_sendparam", "scp_tp_init", "scp_tp_exit", "scp_tp_switch"),
+}
+
+def align4(n): return (n + 3) & ~3
+
+def iter_cpio(data):
+    pos = 0
+    total = len(data)
+    while pos + 110 <= total:
+        magic = data[pos:pos + 6]
+        if magic not in CPIO_MAGICS:
+            break
+        hdr = data[pos:pos + 110]
+        mode = int(hdr[14:22], 16)
+        filesize = int(hdr[54:62], 16)
+        namesize = int(hdr[94:102], 16)
+        ns = pos + 110
+        ne = ns + namesize
+        name = data[ns:ne].rstrip(b"\x00").decode("utf-8", "surrogateescape")
+        ds = align4(ne)
+        de = ds + filesize
+        if de > total:
+            break
+        if name == "TRAILER!!!":
+            break
+        yield name.removeprefix("./"), mode, data[ds:de]
+        pos = align4(de)
+
+def mk_entry(name, mode, ino, payload=b""):
+    nb = name.encode("utf-8") + b"\x00"
+    nlink = 2 if stat.S_ISDIR(mode) else 1
+    hdr = b"070701" + (
+        f"{ino:08x}{mode:08x}{0:08x}{0:08x}{nlink:08x}{0:08x}"
+        f"{len(payload):08x}{0:08x}{0:08x}{0:08x}{0:08x}{len(nb):08x}{0:08x}"
+    ).encode("ascii")
+    b = bytearray(hdr + nb)
+    b.extend(b"\x00" * (align4(len(b)) - len(b)))
+    if payload:
+        b.extend(payload)
+        b.extend(b"\x00" * (align4(len(payload)) - len(payload)))
+    return bytes(b)
+
+def strip_avb(text):
+    out_lines = []
+    for raw in text.splitlines(keepends=True):
+        s = raw.lstrip()
+        if not s or s.startswith("#"):
+            out_lines.append(raw); continue
+        nl = "\r\n" if raw.endswith("\r\n") else ("\n" if raw.endswith("\n") else "")
+        body = raw[:-len(nl)] if nl else raw
+        parts = re.split(r"(\s+)", body.strip())
+        if len(parts) < 9:
+            out_lines.append(raw); continue
+        kept = [f for f in parts[8].split(",") if f and f != "avb" and not f.startswith("avb=") and not f.startswith("avb_keys=")]
+        parts[8] = ",".join(kept) if kept else "defaults"
+        out_lines.append(body[:len(body)-len(body.lstrip())] + "".join(parts) + nl)
+    return "".join(out_lines)
+
+def detect_meta(text):
+    for raw in text.splitlines():
+        t = raw.strip()
+        if not t or t.startswith("#"): continue
+        cols = t.split()
+        if len(cols) >= 5 and cols[1] == "/metadata":
+            return cols[2], t
+    return None, None
+
+def rewrite_dep_rel(dep_bytes):
+    out = []
+    for line in dep_bytes.decode("utf-8", "replace").splitlines(keepends=True):
+        if ":" not in line:
+            out.append(line); continue
+        t, rest = line.split(":", 1)
+        nl = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+        t = t.strip().removeprefix("/lib/modules/")
+        deps = [x.removeprefix("/lib/modules/") for x in rest.split()]
+        out.append(f"{t}: {' '.join(deps)}{nl}" if deps else f"{t}:{nl}")
+    return "".join(out).encode("utf-8")
+
+def guard_elf(blob, wanted):
+    if len(blob) < 64 or blob[:4] != b"\x7fELF" or blob[4] != 2 or blob[5] != 1: return None
+    if struct.unpack_from("<H", blob, 18)[0] != 183: return None
+    e_shoff = struct.unpack_from("<Q", blob, 40)[0]
+    e_shentsize, e_shnum = struct.unpack_from("<HH", blob, 58)
+    secs = []
+    for i in range(e_shnum):
+        o = e_shoff + i * e_shentsize
+        if o + 64 > len(blob): return None
+        secs.append((struct.unpack_from("<I", blob, o+4)[0], *struct.unpack_from("<QQ", blob, o+24), struct.unpack_from("<I", blob, o+40)[0], struct.unpack_from("<Q", blob, o+56)[0]))
+    data = bytearray(blob)
+    patched = 0
+    for stype, soff, ssz, slink, sentsz in secs:
+        if stype != 2 or sentsz < 24 or slink >= len(secs): continue
+        strtab = blob[secs[slink][1]:secs[slink][1]+secs[slink][2]]
+        for idx in range(ssz // sentsz):
+            so = soff + idx * sentsz
+            st_name, _, _, st_shndx, st_val, st_sz = struct.unpack_from("<IBBHQQ", blob, so)
+            if st_name >= len(strtab) or st_shndx == 0 or st_shndx >= len(secs) or st_sz < 8: continue
+            nul = strtab.find(b"\x00", st_name)
+            nm = strtab[st_name:nul if nul != -1 else len(strtab)].decode("ascii", "ignore")
+            if nm not in wanted: continue
+            foff = secs[st_shndx][1] + st_val
+            if foff + 8 > len(data): continue
+            cur = bytes(data[foff:foff+8])
+            if cur == ARM64_RET_ZERO: continue
+            if cur[:4] in (ARM64_PACIASP, ARM64_BTI_C):
+                data[foff:foff+8] = ARM64_RET_ZERO
+                patched += 1
+    return bytes(data) if patched else None
+
+uni_data = Path(sys.argv[1]).read_bytes()
+user_data = Path(sys.argv[2]).read_bytes()
+overlay_dir = Path(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
+
+uni_hos = uni_aosp = None
+for norm, mode, payload in iter_cpio(uni_data):
+    if (mode & 0o170000) == 0o100000:
+        if norm == WANT_HOS: uni_hos = payload
+        elif norm == WANT_AOSP: uni_aosp = payload
+        if uni_hos and uni_aosp: break
+
+base_fstab = uni_hos or uni_aosp
+if not base_fstab:
+    sys.exit(11)
+
+user_mods = []
+user_meta_fs = user_meta_line = None
+has_subdir = False
+ko_count = 0
+for norm, mode, payload in iter_cpio(user_data):
+    is_reg = (mode & 0o170000) == 0o100000
+    if not is_reg: continue
+    if norm.startswith("lib/modules/"):
+        user_mods.append((norm, payload))
+        if norm.endswith(".ko"):
+            ko_count += 1
+            if norm.count("/") >= 3: has_subdir = True
+    elif FSTAB_RE.match(norm) and user_meta_fs is None:
+        user_meta_fs, user_meta_line = detect_meta(payload.decode("utf-8", "replace"))
+
+if ko_count == 0:
+    sys.exit(12)
+
+fstab_txt = strip_avb(base_fstab.decode("utf-8", "replace"))
+if user_meta_fs and user_meta_line:
+    has_fs = any(
+        len(l.split()) >= 3 and l.split()[1] == "/metadata" and l.split()[2] == user_meta_fs
+        for l in fstab_txt.splitlines() if l.strip() and not l.strip().startswith("#")
+    )
+    if not has_fs:
+        lines = fstab_txt.splitlines()
+        ins = next((i for i, l in enumerate(lines) if l.strip() and not l.strip().startswith("#") and len(l.split()) >= 2 and l.split()[1] == "/metadata"), -1)
+        clean_ln = strip_avb(user_meta_line).strip()
+        if ins >= 0: lines.insert(ins, clean_ln)
+        else: lines.append(clean_ln)
+        fstab_txt = "\n".join(lines) + "\n"
+fstab_bytes = fstab_txt.encode("utf-8")
+
+out = bytearray()
+dirs = set()
+ino = 1
+for d in ("first_stage_ramdisk", "first_stage_ramdisk/system", "first_stage_ramdisk/system/etc", "lib", "lib/modules"):
+    out.extend(mk_entry(d, stat.S_IFDIR | 0o755, ino)); ino += 1; dirs.add(d)
+out.extend(mk_entry(WANT_HOS, stat.S_IFREG | 0o644, ino, fstab_bytes)); ino += 1
+out.extend(mk_entry(WANT_AOSP, stat.S_IFREG | 0o644, ino, fstab_bytes)); ino += 1
+
+guarded = 0
+vermagic = "unknown"
+for norm, payload in user_mods:
+    parts = norm.split("/")[:-1]
+    for i in range(1, len(parts) + 1):
+        d = "/".join(parts[:i])
+        if d not in dirs:
+            out.extend(mk_entry(d, stat.S_IFDIR | 0o755, ino)); ino += 1; dirs.add(d)
+    base_nm = norm.rsplit("/", 1)[-1]
+    if norm.endswith(".ko"):
+        if vermagic == "unknown":
+            m = re.search(rb"vermagic=([^\x00\n ]+)", payload)
+            if m: vermagic = m.group(1).decode("ascii", "replace")
+        if overlay_dir and base_nm in MODULE_TARGETS:
+            g = guard_elf(payload, set(MODULE_TARGETS[base_nm]))
+            if g is not None:
+                dst = overlay_dir / norm
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(g)
+                guarded += 1
+        out.extend(mk_entry(norm, stat.S_IFREG | 0o644, ino, payload)); ino += 1
+    elif base_nm == "modules.dep" and has_subdir:
+        out.extend(mk_entry(norm, stat.S_IFREG | 0o644, ino, rewrite_dep_rel(payload))); ino += 1
+    else:
+        out.extend(mk_entry(norm, stat.S_IFREG | 0o644, ino, payload)); ino += 1
+
+out.extend(mk_entry("TRAILER!!!", 0, 0))
+rem = len(out) % 512
+if rem: out.extend(b"\x00" * (512 - rem))
+Path(sys.argv[3]).write_bytes(bytes(out))
+print(f"STATUS=universal_base modules={ko_count} vermagic={vermagic} layout={'versioned' if has_subdir else 'flat'} metadata_fs={user_meta_fs or 'f2fs'} guarded={guarded}")
+PY
+}
+
 banner() {
   say "${C_CYAN}================================================${C_RESET}"
   say "${C_BOLD}  Rodin Universal vendor_boot Repacker (MT6899) ${C_RESET}"
@@ -863,6 +1082,7 @@ OUT_IMG=""
 SLOT=""
 DO_SANITIZE=1
 DO_RECOMPRESS=1
+KEEP_ROM_BASE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -875,6 +1095,7 @@ while [ $# -gt 0 ]; do
     --slot)          SLOT="${2:-}"; shift 2 ;;
     --no-sanitize)   DO_SANITIZE=0; shift ;;
     --no-recompress) DO_RECOMPRESS=0; shift ;;
+    --keep-rom-base) KEEP_ROM_BASE=1; shift ;;
     -h|--help)
       sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
@@ -1189,6 +1410,73 @@ if [ "$HAS_INSPECT" -eq 1 ] && [ "$DO_SANITIZE" -eq 1 ] && [ "${SRC_PLAT_SZ:-0}"
   elif [ "${SRC_PLAT_SZ:-0}" -gt "$HYPEROS_PLAT_BYTES" ]; then
     warn "Source platform is $(format_mib "$SRC_PLAT_SZ") (>22 MiB) — likely stock HyperOS with MIUI recovery files that can conflict with recovery."
     warn "Use the published Universal .img directly on HyperOS, or install 'pkg install python zstd lz4' in Termux for auto-sanitization."
+  fi
+fi
+
+# Universal Base mode (exact same strategy as our official Universal.img builds):
+# When --recovery is a full Universal .img (different from --input) and --keep-rom-base
+# is not set, build ON TOP OF Universal.img (proven header, cmdline, MTK-wrapped DTB,
+# dual-path fstab.mt6899, untouched entry[1] recovery) and inject ONLY the user's
+# kernel modules from --input into entry[0].
+USED_UNIVERSAL_BASE=0
+if [ "$KEEP_ROM_BASE" -eq 0 ] && [ "$RECOVERY_BLOB_MODE" -eq 0 ] && [ "$HAS_INSPECT" -eq 1 ] && [ "$DO_SANITIZE" -eq 1 ] && command -v python3 >/dev/null 2>&1; then
+  cur_cmp=$(file_sha256 "$CUR_IMG")
+  rec_cmp=$(file_sha256 "$RECOVERY_IMG")
+  if [ "$cur_cmp" != "$rec_cmp" ] && [ -n "$cur_cmp" ] && [ -n "$rec_cmp" ]; then
+    uni_plat_raw="$WORK/uni_plat.blob"
+    uni_plat_cpio="$WORK/uni_plat.cpio"
+    user_plat_raw="$WORK/user_plat_ub.blob"
+    user_plat_cpio="$WORK/user_plat_ub.cpio"
+    ub_out_cpio="$WORK/ub_plat.cpio"
+    ub_ov="$WORK/ub_overlays"
+    mkdir -p "$ub_ov"
+    uni_p_codec=$("$VBPATCH_BIN" --inspect "$RECOVERY_IMG" 2>/dev/null | grep 'type=1 ' | head -n 1 | kv_get codec)
+    if "$VBPATCH_BIN" --extract 1 "$RECOVERY_IMG" "$uni_plat_raw" >/dev/null 2>&1 && \
+       decompress_to "${uni_p_codec:-zstd}" "$uni_plat_raw" "$uni_plat_cpio" && \
+       "$VBPATCH_BIN" --extract 1 "$CUR_IMG" "$user_plat_raw" >/dev/null 2>&1 && \
+       decompress_to "$SRC_PLAT_CODEC" "$user_plat_raw" "$user_plat_cpio"; then
+      ub_out=$(build_universal_base_cpio "$uni_plat_cpio" "$user_plat_cpio" "$ub_out_cpio" "$ub_ov" 2>/dev/null)
+      ub_rc=$?
+      if [ "$ub_rc" -eq 0 ] && [ -s "$ub_out_cpio" ]; then
+        ub_blob=""
+        if [ "$KZSTD" = "no" ] && command -v lz4 >/dev/null 2>&1; then
+          ub_blob="$WORK/ub_plat.lz4"
+          lz4 -l -12 -f "$ub_out_cpio" "$ub_blob" >/dev/null 2>&1 || ub_blob=""
+        elif command -v zstd >/dev/null 2>&1; then
+          ub_blob="$WORK/ub_plat.zst"
+          zstd -15 -T0 -q -f "$ub_out_cpio" -o "$ub_blob" 2>/dev/null || ub_blob=""
+        elif command -v lz4 >/dev/null 2>&1; then
+          ub_blob="$WORK/ub_plat.lz4"
+          lz4 -l -12 -f "$ub_out_cpio" "$ub_blob" >/dev/null 2>&1 || ub_blob=""
+        fi
+        if [ -n "$ub_blob" ] && [ -s "$ub_blob" ]; then
+          # Swap base to Universal.img, inject user modules into entry[0], keep entry[1] UNTOUCHED
+          ub_base_img="$RECOVERY_IMG"
+          ub_rec_arg="$RECOVERY_IMG"
+          ub_rec_flag=""
+          if [ -n "$(find "$ub_ov" -name '*.ko' -print -quit 2>/dev/null)" ]; then
+            rec_ub_raw="$WORK/rec_ub_src.blob"
+            rec_ub_cpio="$WORK/rec_ub_src.cpio"
+            rec_ub_out="$WORK/rec_ub_out.cpio"
+            if "$VBPATCH_BIN" --extract 2 "$RECOVERY_IMG" "$rec_ub_raw" >/dev/null 2>&1 && \
+               decompress_to "$REC_SRC_CODEC" "$rec_ub_raw" "$rec_ub_cpio" && \
+               patch_recovery_cpio "$rec_ub_cpio" "$rec_ub_out" "$ub_ov" >/dev/null 2>&1; then
+              if [ "$KZSTD" = "no" ] && command -v lz4 >/dev/null 2>&1; then
+                lz4 -l -12 -f "$rec_ub_out" "$WORK/rec_ub_out.lz4" >/dev/null 2>&1 && ub_rec_arg="$WORK/rec_ub_out.lz4" && ub_rec_flag="--recovery-blob"
+              elif command -v zstd >/dev/null 2>&1; then
+                zstd -15 -T0 -q -f "$rec_ub_out" -o "$WORK/rec_ub_out.zst" 2>/dev/null && ub_rec_arg="$WORK/rec_ub_out.zst" && ub_rec_flag="--recovery-blob"
+              fi
+            fi
+          fi
+          CUR_IMG="$ub_base_img"
+          REC_ARG="$ub_rec_arg"
+          RAW_REC_FLAG="$ub_rec_flag"
+          PLAT_BLOB_ARG="$ub_blob"
+          USED_UNIVERSAL_BASE=1
+          ok "Universal Base mode: $ub_out ($(format_mib "$(file_size "$ub_blob")"))"
+        fi
+      fi
+    fi
   fi
 fi
 

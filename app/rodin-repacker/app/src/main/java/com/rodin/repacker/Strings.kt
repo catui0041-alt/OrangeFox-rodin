@@ -70,6 +70,8 @@ data class AppStrings(
     val chooseLanguage: String,
     val forceLz4Title: String,
     val forceLz4Desc: String,
+    val useRomDtbTitle: String,
+    val useRomDtbDesc: String,
 )
 
 fun stringsFor(lang: AppLang): AppStrings = when (lang) {
@@ -112,7 +114,7 @@ val EnglishStrings = AppStrings(
     cancelBtn = "Cancel",
     latestReleaseLabel = "Latest release",
     step3Title = "3. Repack & Silent Verify",
-    step3Desc = "Keeps your ROM/kernel modules, DTB, and cmdline, replacing only the recovery ramdisk (with automatic LZ4 EOF fix).",
+    step3Desc = "Uses our proven Universal.img base and injects ONLY your ROM/kernel modules (same method as our official builds).",
     startRepackBtn = "Build Custom Image",
     repackingNow = "Repacking vendor_boot...",
     verifyingNow = "Verifying output image...",
@@ -142,6 +144,8 @@ val EnglishStrings = AppStrings(
     chooseLanguage = "Choose Language",
     forceLz4Title = "Force LZ4 ramdisk (non-ZSTD custom kernels)",
     forceLz4Desc = "Enable only if your custom kernel fails to boot zstd ramdisks. Automatically enabled when CONFIG_RD_ZSTD is missing.",
+    useRomDtbTitle = "Keep ROM's DTB & cmdline (Advanced)",
+    useRomDtbDesc = "OFF (recommended): uses our proven Universal.img header, DTB, dual-path fstab, and untouched recovery — injecting ONLY your ROM's kernel modules.",
 )
 
 val ArabicStrings = AppStrings(
@@ -203,6 +207,8 @@ val ArabicStrings = AppStrings(
     chooseLanguage = "اختر اللغة",
     forceLz4Title = "إجبار ضغط LZ4 للريكفري (للكيرنلات المعدّلة بدون zstd)",
     forceLz4Desc = "فعّل هذا الخيار فقط إذا فشل كيرنل جهازك في إقلاع zstd. يُفعَّل تلقائياً عند عدم وجود CONFIG_RD_ZSTD.",
+    useRomDtbTitle = "استخدام DTB وcmdline الروم الأصلي (متقدم)",
+    useRomDtbDesc = "مُعطّل (مُوصى به): يستخدم نفس بنية Universal.img المجربة (الهيدر، DTB، fstab المزدوج، والريكفري بدون تعديل) ويحقن وحدات كيرنل الروم فقط.",
 )
 
 val IndonesianStrings = EnglishStrings.copy(
@@ -260,6 +266,8 @@ val IndonesianStrings = EnglishStrings.copy(
     chooseLanguage = "Pilih Bahasa",
     forceLz4Title = "Paksa ramdisk LZ4 (kernel kustom non-ZSTD)",
     forceLz4Desc = "Aktifkan hanya jika kernel kustom gagal boot ramdisk zstd. Otomatis aktif jika CONFIG_RD_ZSTD tidak tersedia.",
+    useRomDtbTitle = "Gunakan DTB & cmdline bawaan ROM (Lanjutan)",
+    useRomDtbDesc = "NONAKTIF (disarankan): memakai header, DTB, fstab ganda, dan recovery Universal.img yang sudah teruji — hanya menyuntikkan modul kernel ROM.",
 )
 
 val HindiStrings = EnglishStrings.copy(
@@ -315,6 +323,8 @@ val HindiStrings = EnglishStrings.copy(
     chooseLanguage = "भाषा चुनें",
     forceLz4Title = "LZ4 ramdisk ज़बरदस्ती उपयोग करें (non-ZSTD कर्नेल)",
     forceLz4Desc = "केवल तभी चालू करें जब कस्टम कर्नेल zstd ramdisk बूट न करे। CONFIG_RD_ZSTD न होने पर अपने आप चालू होता है।",
+    useRomDtbTitle = "ROM का DTB और cmdline रखें (उन्नत)",
+    useRomDtbDesc = "बंद (सुझाया गया): हमारे आज़माए हुए Universal.img हेडर, DTB, डुअल fstab और मूल रिकवरी का उपयोग कर केवल ROM के कर्नेल मॉड्यूल जोड़ता है।",
 )
 
 val SpanishStrings = EnglishStrings.copy(
@@ -370,6 +380,8 @@ val SpanishStrings = EnglishStrings.copy(
     chooseLanguage = "Elegir idioma",
     forceLz4Title = "Forzar ramdisk LZ4 (kernels sin ZSTD)",
     forceLz4Desc = "Actívalo solo si tu kernel personalizado no arranca zstd. Se activa automáticamente si falta CONFIG_RD_ZSTD.",
+    useRomDtbTitle = "Mantener DTB y cmdline de la ROM (Avanzado)",
+    useRomDtbDesc = "DESACTIVADO (recomendado): usa la base probada de Universal.img (header, DTB, fstab dual y recovery intacto) e inyecta SOLO los módulos de tu kernel.",
 )
 
 val PortugueseStrings = EnglishStrings.copy(
@@ -425,6 +437,8 @@ val PortugueseStrings = EnglishStrings.copy(
     chooseLanguage = "Escolher idioma",
     forceLz4Title = "Forçar ramdisk LZ4 (kernels sem ZSTD)",
     forceLz4Desc = "Ative apenas se o seu kernel personalizado não iniciar zstd. Ativado automaticamente se faltar CONFIG_RD_ZSTD.",
+    useRomDtbTitle = "Manter DTB e cmdline da ROM (Avançado)",
+    useRomDtbDesc = "DESATIVADO (recomendado): usa a base testada do Universal.img (header, DTB, fstab duplo e recovery intacto) e injeta APENAS os módulos do seu kernel.",
 )
 
 val ChineseStrings = EnglishStrings.copy(
@@ -480,6 +494,8 @@ val ChineseStrings = EnglishStrings.copy(
     chooseLanguage = "选择语言",
     forceLz4Title = "强制使用 LZ4 ramdisk（不支持 ZSTD 的内核）",
     forceLz4Desc = "仅在自定义内核无法启动 zstd ramdisk 时开启。缺少 CONFIG_RD_ZSTD 时自动启用。",
+    useRomDtbTitle = "保留 ROM 的 DTB 和 cmdline（高级）",
+    useRomDtbDesc = "关闭（推荐）：直接使用已验证的 Universal.img 基础（头部、DTB、双路径 fstab 与未改动的 Recovery），仅注入你 ROM 的内核模块。",
 )
 
 val RussianStrings = EnglishStrings.copy(
@@ -535,4 +551,6 @@ val RussianStrings = EnglishStrings.copy(
     chooseLanguage = "Выберите язык",
     forceLz4Title = "Принудительный LZ4 ramdisk (ядра без ZSTD)",
     forceLz4Desc = "Включайте только если кастомное ядро не загружает zstd. Включается автоматически при отсутствии CONFIG_RD_ZSTD.",
+    useRomDtbTitle = "Сохранить DTB и cmdline от ROM (Расшир.)",
+    useRomDtbDesc = "ВЫКЛ (рекомендуется): использует проверенную базу Universal.img (заголовок, DTB, двойной fstab и нетронутый recovery), добавляя ТОЛЬКО модули ядра.",
 )

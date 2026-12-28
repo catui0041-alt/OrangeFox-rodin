@@ -615,6 +615,642 @@ object RamdiskCpioPatcher {
         if (rem != 0) out.write(ByteArray(512 - rem))
     }
 
+
+    // ------------------------------------------------------------------ v2.0.0 Universal Base Mode
+
+    data class UniversalBaseStats(
+        val modulesExtracted: Int,
+        val metadataFiles: Int,
+        val vermagic: String,
+        val metadataFsType: String,
+        val moduleLayout: String,
+        val scpKosGuarded: Int,
+        val recoveryUntouched: Boolean,
+        val recoveryFallbackIsolated: Int,
+        val fstabSources: String,
+        val platformCodec: String,
+        val recoveryCodec: String,
+        val baseMode: String,
+    ) {
+        fun summary(): String =
+            "mode=$baseMode modules=$modulesExtracted meta=$metadataFiles " +
+                "vermagic=${vermagic.ifBlank { "unknown" }} layout=$moduleLayout " +
+                "metadata_fs=$metadataFsType fstab=$fstabSources " +
+                "scp_kos_guarded=$scpKosGuarded rec_untouched=$recoveryUntouched " +
+                "rec_fallback_moved=$recoveryFallbackIsolated " +
+                "plat_codec=$platformCodec rec_codec=$recoveryCodec"
+    }
+
+    data class UniversalBaseResult(
+        val platformBlob: ByteArray,
+        val recoveryBlob: ByteArray?,
+        val stats: UniversalBaseStats,
+    )
+
+    private fun openStreamForCodec(raw: ByteArray, off: Int, len: Int, codec: String): InputStream {
+        val bis = BufferedInputStream(ByteArrayInputStream(raw, off, len), 64 * 1024)
+        return when (codec) {
+            "zstd" -> ZstdInputStream(bis)
+            "lz4_legacy" -> {
+                val pipe = ByteArrayOutputStream()
+                Lz4LegacyCodec.decompress(bis, pipe)
+                ByteArrayInputStream(pipe.toByteArray())
+            }
+            "gzip" -> GZIPInputStream(bis, 64 * 1024)
+            "cpio" -> bis
+            else -> throw IllegalStateException("Unsupported ramdisk codec: $codec")
+        }
+    }
+
+    private fun extractFstabsFromUniversal(
+        uniPlatRaw: ByteArray,
+        uniPlatOff: Int,
+        uniPlatLen: Int,
+        uniPlatCodec: String,
+    ): Pair<ByteArray?, ByteArray?> {
+        val wantHos = "first_stage_ramdisk/fstab.mt6899"
+        val wantAosp = "first_stage_ramdisk/system/etc/fstab.mt6899"
+        var hosFstab: ByteArray? = null
+        var aospFstab: ByteArray? = null
+
+        val bis = BufferedInputStream(ByteArrayInputStream(uniPlatRaw, uniPlatOff, uniPlatLen), 64 * 1024)
+        // Stream directly; stop the moment both tiny fstab files are captured (avoids 236 MiB temp file!)
+        val stream: InputStream = when (uniPlatCodec) {
+            "zstd" -> ZstdInputStream(bis)
+            "gzip" -> GZIPInputStream(bis, 64 * 1024)
+            "cpio" -> bis
+            else -> {
+                val tmp = File.createTempFile("uni_plat_", ".cpio")
+                try {
+                    decompressBlobToFile(uniPlatRaw, uniPlatOff, uniPlatLen, uniPlatCodec, tmp)
+                    return BufferedInputStream(FileInputStream(tmp), 64 * 1024).use { inp ->
+                        readTwoFstabsFromStream(inp, wantHos, wantAosp)
+                    }
+                } finally {
+                    tmp.delete()
+                }
+            }
+        }
+        stream.use { inp ->
+            val res = readTwoFstabsFromStream(inp, wantHos, wantAosp)
+            hosFstab = res.first
+            aospFstab = res.second
+        }
+        return hosFstab to aospFstab
+    }
+
+    private fun readTwoFstabsFromStream(
+        inp: InputStream,
+        wantHos: String,
+        wantAosp: String,
+    ): Pair<ByteArray?, ByteArray?> {
+        var hosFstab: ByteArray? = null
+        var aospFstab: ByteArray? = null
+        val hdr = ByteArray(110)
+        while (readFully(inp, hdr, 110)) {
+            val magicStr = String(hdr, 0, 6, Charsets.US_ASCII)
+            if (magicStr != "070701" && magicStr != "070702") break
+            val mode = parseHex8(hdr, 14)
+            val fileSize = parseHex8(hdr, 54)
+            val nameSize = parseHex8(hdr, 94).toInt()
+            if (nameSize <= 0 || nameSize > 4096) break
+            val nameRaw = ByteArray(nameSize)
+            if (!readFully(inp, nameRaw, nameSize)) break
+            val namePad = (align4(110L + nameSize) - (110L + nameSize)).toInt()
+            if (namePad > 0) skipFully(inp, namePad.toLong())
+            val dataPad = (align4(fileSize) - fileSize).toInt()
+
+            val rawName = String(nameRaw, 0, nameSize - 1, Charsets.UTF_8).trimEnd('\u0000')
+            if (rawName == "TRAILER!!!") break
+            val norm = if (rawName.startsWith("./")) rawName.substring(2) else rawName
+            val isReg = (mode and 0xF000L) == 0x8000L
+
+            if (isReg && (norm == wantHos || norm == wantAosp) && fileSize <= 256 * 1024) {
+                val buf = ByteArray(fileSize.toInt())
+                if (!readFully(inp, buf, buf.size)) break
+                if (dataPad > 0) skipFully(inp, dataPad.toLong())
+                if (norm == wantHos) hosFstab = buf
+                if (norm == wantAosp) aospFstab = buf
+                if (hosFstab != null && aospFstab != null) break
+            } else {
+                skipFully(inp, fileSize + dataPad)
+            }
+        }
+        return hosFstab to aospFstab
+    }
+
+    private fun detectMetadataFsAndLine(fstabText: String): Pair<String, String>? {
+        for (rawLine in fstabText.lineSequence()) {
+            val s = rawLine.trim()
+            if (s.isEmpty() || s.startsWith("#")) continue
+            val cols = s.split(Regex("\\s+"))
+            if (cols.size >= 5 && cols[1] == "/metadata") {
+                return cols[2] to s
+            }
+        }
+        return null
+    }
+
+    private fun ensureMetadataFs(baseFstabBytes: ByteArray, userMetaFs: String?, userMetaLine: String?): ByteArray {
+        val text = String(baseFstabBytes, Charsets.UTF_8)
+        val (stripped, _) = stripAvbFlagsFromFstab(text)
+        if (userMetaFs.isNullOrBlank() || userMetaLine.isNullOrBlank()) {
+            return stripped.toByteArray(Charsets.UTF_8)
+        }
+        val baseMeta = detectMetadataFsAndLine(stripped)
+        if (baseMeta != null && baseMeta.first == userMetaFs) {
+            return stripped.toByteArray(Charsets.UTF_8)
+        }
+        // Check if userMetaFs is already present for /metadata
+        val hasFs = stripped.lineSequence().any { raw ->
+            val t = raw.trim()
+            if (t.isEmpty() || t.startsWith("#")) return@any false
+            val cols = t.split(Regex("\\s+"))
+            cols.size >= 3 && cols[1] == "/metadata" && cols[2] == userMetaFs
+        }
+        if (hasFs) return stripped.toByteArray(Charsets.UTF_8)
+        val (cleanUserLine, _) = stripAvbFlagsFromFstab(userMetaLine)
+        val lines = stripped.lines().toMutableList()
+        val insertIdx = lines.indexOfFirst { raw ->
+            val t = raw.trim()
+            if (t.isEmpty() || t.startsWith("#")) return@indexOfFirst false
+            val cols = t.split(Regex("\\s+"))
+            cols.size >= 2 && cols[1] == "/metadata"
+        }
+        if (insertIdx >= 0) {
+            lines.add(insertIdx, cleanUserLine.trim())
+        } else {
+            lines.add(cleanUserLine.trim())
+        }
+        return (lines.joinToString("\n") + "\n").toByteArray(Charsets.UTF_8)
+    }
+
+    private fun rewriteModulesDepRelative(depBytes: ByteArray): ByteArray {
+        val text = String(depBytes, Charsets.UTF_8)
+        val sb = StringBuilder(text.length)
+        var idx = 0
+        while (idx < text.length) {
+            val nl = text.indexOf('\n', idx)
+            val rawLine = if (nl >= 0) text.substring(idx, nl + 1) else text.substring(idx)
+            idx = if (nl >= 0) nl + 1 else text.length
+            val colon = rawLine.indexOf(':')
+            if (colon < 0) {
+                sb.append(rawLine)
+                continue
+            }
+            val newline = when {
+                rawLine.endsWith("\r\n") -> "\r\n"
+                rawLine.endsWith("\n") -> "\n"
+                else -> ""
+            }
+            val target = rawLine.substring(0, colon).trim().removePrefix("/lib/modules/")
+            val restStr = if (newline.isNotEmpty()) {
+                rawLine.substring(colon + 1, rawLine.length - newline.length)
+            } else {
+                rawLine.substring(colon + 1)
+            }
+            val deps = restStr.trim().split(Regex("\\s+"))
+                .filter { it.isNotEmpty() }
+                .map { it.removePrefix("/lib/modules/") }
+            if (deps.isNotEmpty()) {
+                sb.append(target).append(": ").append(deps.joinToString(" ")).append(newline)
+            } else {
+                sb.append(target).append(":").append(newline)
+            }
+        }
+        return sb.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private fun extractVermagic(koBytes: ByteArray): String? {
+        val marker = "vermagic=".toByteArray(Charsets.US_ASCII)
+        var i = koBytes.size - marker.size - 1
+        val limit = maxOf(0, koBytes.size - 256 * 1024)
+        while (i >= limit) {
+            if (koBytes[i] == marker[0]) {
+                var ok = true
+                for (j in 1 until marker.size) {
+                    if (koBytes[i + j] != marker[j]) {
+                        ok = false
+                        break
+                    }
+                }
+                if (ok) {
+                    var end = i + marker.size
+                    while (end < koBytes.size && koBytes[end] != 0.toByte() && koBytes[end] != ' '.code.toByte() && koBytes[end] != '\n'.code.toByte()) {
+                        end++
+                    }
+                    return String(koBytes, i + marker.size, end - (i + marker.size), Charsets.US_ASCII)
+                }
+            }
+            i--
+        }
+        return null
+    }
+
+    private fun scanRecoveryNeedsPatch(recRaw: ByteArray, recOff: Int, recLen: Int, recCodec: String): Boolean {
+        val bis = BufferedInputStream(ByteArrayInputStream(recRaw, recOff, recLen), 64 * 1024)
+        val stream: InputStream = when (recCodec) {
+            "zstd" -> ZstdInputStream(bis)
+            "gzip" -> GZIPInputStream(bis, 64 * 1024)
+            "cpio" -> bis
+            else -> return false
+        }
+        return try {
+            stream.use { inp ->
+                val hdr = ByteArray(110)
+                while (readFully(inp, hdr, 110)) {
+                    val magicStr = String(hdr, 0, 6, Charsets.US_ASCII)
+                    if (magicStr != "070701" && magicStr != "070702") return@use false
+                    val mode = parseHex8(hdr, 14)
+                    val fileSize = parseHex8(hdr, 54)
+                    val nameSize = parseHex8(hdr, 94).toInt()
+                    if (nameSize <= 0 || nameSize > 4096) return@use false
+                    val nameRaw = ByteArray(nameSize)
+                    if (!readFully(inp, nameRaw, nameSize)) return@use false
+                    val namePad = (align4(110L + nameSize) - (110L + nameSize)).toInt()
+                    if (namePad > 0) skipFully(inp, namePad.toLong())
+                    val dataPad = (align4(fileSize) - fileSize).toInt()
+                    val rawName = String(nameRaw, 0, nameSize - 1, Charsets.UTF_8).trimEnd('\u0000')
+                    if (rawName == "TRAILER!!!") return@use false
+                    val norm = if (rawName.startsWith("./")) rawName.substring(2) else rawName
+                    val isReg = (mode and 0xF000L) == 0x8000L
+                    if (isReg && norm.startsWith("lib/modules/") && norm.count { it == '/' } == 2 && norm.endsWith(".ko")) {
+                        return@use true
+                    }
+                    skipFully(inp, fileSize + dataPad)
+                }
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Exact same build strategy as Universal.img CI builds:
+     *   - Base container = Universal.img (header, cmdline, bootconfig, MTK-wrapped DTB, recovery entry[1])
+     *   - Platform entry[0] = Universal.img's proven dual-path fstab.mt6899 (AVB-stripped, with
+     *     user's /metadata fs type prepended if different, e.g. ext4 on Infinity X 6.6.165)
+     *     + ONLY lib/modules/** extracted verbatim from the user's ROM/kernel vendor_boot.img.
+     *   - Zero MIUI recovery conflicts, zero AOSP 17 bionic/linker64 mismatches, zero stale .ko decoys.
+     *   - Recovery entry[1] is copied BYTE-FOR-BYTE UNTOUCHED unless unguarded scp/scp_tp_* overlays
+     *     must be injected, legacy flat .ko must be isolated, or LZ4 transcoding is requested.
+     */
+    fun buildFromUniversalBase(
+        workDir: File,
+        uniPlatRaw: ByteArray,
+        uniPlatOff: Int,
+        uniPlatLen: Int,
+        uniPlatCodec: String,
+        uniRecRaw: ByteArray,
+        uniRecOff: Int,
+        uniRecLen: Int,
+        uniRecCodec: String,
+        userPlatRaw: ByteArray,
+        userPlatOff: Int,
+        userPlatLen: Int,
+        userPlatCodec: String,
+        kernelZstd: String,
+        forceLz4: Boolean,
+        useRomDtbCmdline: Boolean,
+        budgetBytes: Long = 62_000_000L,
+    ): UniversalBaseResult {
+        workDir.mkdirs()
+        val userPlatIn = File(workDir, "user_plat.cpio")
+        val newPlatOut = File(workDir, "new_plat.cpio")
+        val recIn = File(workDir, "uni_rec_in.cpio")
+        val recOut = File(workDir, "uni_rec_out.cpio")
+
+        try {
+            // 1. Grab the 2 clean dual-path fstab.mt6899 files from Universal.img (streaming, stops early)
+            val (uniHosFstab, uniAospFstab) = extractFstabsFromUniversal(uniPlatRaw, uniPlatOff, uniPlatLen, uniPlatCodec)
+            val baseFstabRaw = uniHosFstab ?: uniAospFstab
+                ?: throw IllegalStateException("Universal base image is missing first_stage_ramdisk fstab.mt6899")
+            val fstabSrcLabel = when {
+                uniHosFstab != null && uniAospFstab != null -> "universal-dual"
+                uniHosFstab != null -> "universal-hos"
+                else -> "universal-aosp"
+            }
+
+            // 2. Decompress user's platform ramdisk (~30-45 MiB uncompressed)
+            decompressBlobToFile(userPlatRaw, userPlatOff, userPlatLen, userPlatCodec, userPlatIn)
+
+            // 3. First quick pass over user's platform CPIO: detect /metadata fs type & module layout
+            var userMetaFs: String? = null
+            var userMetaLine: String? = null
+            var hasSubdirKos = false
+            var koCount = 0
+            BufferedInputStream(FileInputStream(userPlatIn), 64 * 1024).use { inp ->
+                val hdr = ByteArray(110)
+                while (readFully(inp, hdr, 110)) {
+                    val magicStr = String(hdr, 0, 6, Charsets.US_ASCII)
+                    if (magicStr != "070701" && magicStr != "070702") {
+                        throw IllegalStateException("User platform CPIO invalid magic: $magicStr")
+                    }
+                    val mode = parseHex8(hdr, 14)
+                    val fileSize = parseHex8(hdr, 54)
+                    val nameSize = parseHex8(hdr, 94).toInt()
+                    if (nameSize <= 0 || nameSize > 4096) break
+                    val nameRaw = ByteArray(nameSize)
+                    if (!readFully(inp, nameRaw, nameSize)) break
+                    val namePad = (align4(110L + nameSize) - (110L + nameSize)).toInt()
+                    if (namePad > 0) skipFully(inp, namePad.toLong())
+                    val dataPad = (align4(fileSize) - fileSize).toInt()
+                    val rawName = String(nameRaw, 0, nameSize - 1, Charsets.UTF_8).trimEnd('\u0000')
+                    if (rawName == "TRAILER!!!") break
+                    val norm = if (rawName.startsWith("./")) rawName.substring(2) else rawName
+                    val isReg = (mode and 0xF000L) == 0x8000L
+                    if (isReg && norm.startsWith("lib/modules/") && norm.endsWith(".ko")) {
+                        koCount++
+                        if (norm.count { it == '/' } >= 3) hasSubdirKos = true
+                        skipFully(inp, fileSize + dataPad)
+                    } else if (isReg && FSTAB_RE.matches(norm) && fileSize <= 256 * 1024 && userMetaFs == null) {
+                        val buf = ByteArray(fileSize.toInt())
+                        if (!readFully(inp, buf, buf.size)) break
+                        if (dataPad > 0) skipFully(inp, dataPad.toLong())
+                        val meta = detectMetadataFsAndLine(String(buf, Charsets.UTF_8))
+                        if (meta != null) {
+                            userMetaFs = meta.first
+                            userMetaLine = meta.second
+                        }
+                    } else {
+                        skipFully(inp, fileSize + dataPad)
+                    }
+                }
+            }
+
+            if (koCount == 0) {
+                throw IllegalStateException(
+                    "Selected vendor_boot.img contains no kernel modules under /lib/modules/. " +
+                        "Please flash the Universal .img directly instead."
+                )
+            }
+
+            val finalFstab = ensureMetadataFs(baseFstabRaw, userMetaFs, userMetaLine)
+            val overlays = LinkedHashMap<String, ByteArray>()
+            var vermagic = ""
+            var metaFiles = 0
+            var scpKosGuarded = 0
+            var modulesWritten = 0
+            val outMagic = "070701".toByteArray(Charsets.US_ASCII)
+            val writtenDirs = HashSet<String>()
+            var ino = 1L
+            var written = 0L
+
+            // 4. Emit clean platform CPIO: dual-path fstab.mt6899 + ONLY user's lib/modules/**
+            BufferedOutputStream(FileOutputStream(newPlatOut), 64 * 1024).use { out ->
+                for (d in listOf(
+                    "first_stage_ramdisk",
+                    "first_stage_ramdisk/system",
+                    "first_stage_ramdisk/system/etc",
+                    "lib",
+                    "lib/modules",
+                )) {
+                    written += writeCpioEntry(out, null, d, ByteArray(0), 0x41EDL, ino++, outMagic)
+                    writtenDirs.add(d)
+                }
+                written += writeCpioEntry(
+                    out, null, "first_stage_ramdisk/fstab.mt6899", finalFstab, 0x81A4L, ino++, outMagic
+                )
+                written += writeCpioEntry(
+                    out, null, "first_stage_ramdisk/system/etc/fstab.mt6899", finalFstab, 0x81A4L, ino++, outMagic
+                )
+
+                BufferedInputStream(FileInputStream(userPlatIn), 64 * 1024).use { inp ->
+                    val hdr = ByteArray(110)
+                    while (readFully(inp, hdr, 110)) {
+                        val magicStr = String(hdr, 0, 6, Charsets.US_ASCII)
+                        if (magicStr != "070701" && magicStr != "070702") break
+                        val mode = parseHex8(hdr, 14)
+                        val fileSize = parseHex8(hdr, 54)
+                        val nameSize = parseHex8(hdr, 94).toInt()
+                        if (nameSize <= 0 || nameSize > 4096) break
+                        val nameRaw = ByteArray(nameSize)
+                        if (!readFully(inp, nameRaw, nameSize)) break
+                        val namePad = (align4(110L + nameSize) - (110L + nameSize)).toInt()
+                        if (namePad > 0) skipFully(inp, namePad.toLong())
+                        val dataPad = (align4(fileSize) - fileSize).toInt()
+
+                        val rawName = String(nameRaw, 0, nameSize - 1, Charsets.UTF_8).trimEnd('\u0000')
+                        if (rawName == "TRAILER!!!") break
+                        val norm = if (rawName.startsWith("./")) rawName.substring(2) else rawName
+                        if (!norm.startsWith("lib/modules/")) {
+                            skipFully(inp, fileSize + dataPad)
+                            continue
+                        }
+                        val isDir = (mode and 0xF000L) == 0x4000L
+                        val isReg = (mode and 0xF000L) == 0x8000L
+                        if (isDir) {
+                            if (norm !in writtenDirs) {
+                                written += writeCpioEntry(out, null, norm, ByteArray(0), 0x41EDL, ino++, outMagic)
+                                writtenDirs.add(norm)
+                            }
+                            skipFully(inp, fileSize + dataPad)
+                            continue
+                        }
+                        if (!isReg) {
+                            skipFully(inp, fileSize + dataPad)
+                            continue
+                        }
+
+                        // Ensure parent directories exist
+                        val parts = norm.split('/')
+                        for (pi in 1 until parts.size) {
+                            val dir = parts.subList(0, pi).joinToString("/")
+                            if (dir !in writtenDirs) {
+                                written += writeCpioEntry(out, null, dir, ByteArray(0), 0x41EDL, ino++, outMagic)
+                                writtenDirs.add(dir)
+                            }
+                        }
+
+                        val buf = ByteArray(fileSize.toInt())
+                        if (!readFully(inp, buf, buf.size)) throw IllegalStateException("Truncated module: $norm")
+                        if (dataPad > 0) skipFully(inp, dataPad.toLong())
+
+                        val baseName = norm.substringAfterLast('/')
+                        if (norm.endsWith(".ko")) {
+                            if (vermagic.isEmpty()) {
+                                extractVermagic(buf)?.let { vermagic = it }
+                            }
+                            if (baseName in MODULE_TARGETS) {
+                                val guarded = Elf64ModuleGuard.guard(buf, MODULE_TARGETS[baseName]!!)
+                                if (guarded != null) {
+                                    overlays[norm] = guarded.first
+                                    scpKosGuarded++
+                                }
+                            }
+                            modulesWritten++
+                            // Platform .ko always stays 100% unmodified for normal Android boot
+                            written += writeCpioEntry(out, null, norm, buf, 0x81A4L, ino++, outMagic)
+                        } else if (baseName == "modules.dep" && hasSubdirKos) {
+                            metaFiles++
+                            val relDep = rewriteModulesDepRelative(buf)
+                            written += writeCpioEntry(out, null, norm, relDep, 0x81A4L, ino++, outMagic)
+                        } else {
+                            metaFiles++
+                            written += writeCpioEntry(out, null, norm, buf, 0x81A4L, ino++, outMagic)
+                        }
+                    }
+                }
+
+                // TRAILER!!!
+                written += writeCpioEntry(out, null, "TRAILER!!!", ByteArray(0), 0L, 0L, outMagic)
+                pad512(out, written)
+            }
+
+            // 5. Decide codecs & keep Universal.img recovery entry[1] BYTE-FOR-BYTE untouched whenever possible
+            val wantLz4 = forceLz4 || kernelZstd == "no"
+            val platCodec = if (wantLz4) "lz4_legacy" else "zstd"
+            val newPlatBlob = compressFileToBytes(newPlatOut, platCodec)
+
+            val needRecIsolate = scanRecoveryNeedsPatch(uniRecRaw, uniRecOff, uniRecLen, uniRecCodec)
+            val needRecTranscode = wantLz4 && uniRecCodec != "lz4_legacy"
+            val needRecModify = overlays.isNotEmpty() || needRecIsolate || needRecTranscode
+
+            var recBlob: ByteArray? = null
+            var recMoved = 0
+            var outRecCodec = uniRecCodec
+
+            if (needRecModify) {
+                decompressBlobToFile(uniRecRaw, uniRecOff, uniRecLen, uniRecCodec, recIn)
+                val recDirs = HashSet<String>()
+                var recMaxIno = 0L
+                var recMagic = "070701".toByteArray(Charsets.US_ASCII)
+                var recWritten = 0L
+
+                BufferedInputStream(FileInputStream(recIn), 64 * 1024).use { inp ->
+                    BufferedOutputStream(FileOutputStream(recOut), 64 * 1024).use { out ->
+                        val hdr = ByteArray(110)
+                        var first = true
+                        while (readFully(inp, hdr, 110)) {
+                            val magicStr = String(hdr, 0, 6, Charsets.US_ASCII)
+                            if (magicStr != "070701" && magicStr != "070702") {
+                                throw IllegalStateException("Recovery CPIO invalid magic: $magicStr")
+                            }
+                            if (first) {
+                                recMagic = hdr.copyOfRange(0, 6)
+                                first = false
+                            }
+                            val rIno = parseHex8(hdr, 6)
+                            if (rIno > recMaxIno) recMaxIno = rIno
+                            val mode = parseHex8(hdr, 14)
+                            val fileSize = parseHex8(hdr, 54)
+                            val nameSize = parseHex8(hdr, 94).toInt()
+                            if (nameSize <= 0 || nameSize > 4096) break
+                            val nameRaw = ByteArray(nameSize)
+                            if (!readFully(inp, nameRaw, nameSize)) break
+                            val namePad = (align4(110L + nameSize) - (110L + nameSize)).toInt()
+                            if (namePad > 0) skipFully(inp, namePad.toLong())
+                            val dataPad = (align4(fileSize) - fileSize).toInt()
+
+                            val rawName = String(nameRaw, 0, nameSize - 1, Charsets.UTF_8).trimEnd('\u0000')
+                            if (rawName == "TRAILER!!!") {
+                                for ((rel, blob) in overlays) {
+                                    val parts = rel.split('/')
+                                    for (pi in 1 until parts.size) {
+                                        val dir = parts.subList(0, pi).joinToString("/")
+                                        if (dir !in recDirs) {
+                                            recMaxIno++
+                                            recWritten += writeCpioEntry(out, null, dir, ByteArray(0), 0x41EDL, recMaxIno, recMagic)
+                                            recDirs.add(dir)
+                                        }
+                                    }
+                                    recMaxIno++
+                                    recWritten += writeCpioEntry(out, null, rel, blob, 0x81A4L, recMaxIno, recMagic)
+                                }
+                                out.write(hdr)
+                                out.write(nameRaw)
+                                if (namePad > 0) out.write(ByteArray(namePad))
+                                recWritten += 110L + nameSize + namePad
+                                break
+                            }
+                            val norm = if (rawName.startsWith("./")) rawName.substring(2) else rawName
+                            val isReg = (mode and 0xF000L) == 0x8000L
+                            val isDir = (mode and 0xF000L) == 0x4000L
+                            if (isDir) recDirs.add(norm)
+                            if (norm in overlays) {
+                                skipFully(inp, fileSize + dataPad)
+                                continue
+                            }
+                            if (needRecIsolate && isReg && norm.startsWith("lib/modules/") &&
+                                norm.count { it == '/' } == 2 && norm.endsWith(".ko")
+                            ) {
+                                for (d in listOf("lib", "lib/modules", "lib/modules/rodin-fallback")) {
+                                    if (d !in recDirs) {
+                                        recMaxIno++
+                                        recWritten += writeCpioEntry(out, null, d, ByteArray(0), 0x41EDL, recMaxIno, recMagic)
+                                        recDirs.add(d)
+                                    }
+                                }
+                                val dst = "lib/modules/rodin-fallback/" + norm.substringAfterLast('/')
+                                val buf = ByteArray(fileSize.toInt())
+                                if (!readFully(inp, buf, buf.size)) throw IllegalStateException("Truncated recovery ko")
+                                if (dataPad > 0) skipFully(inp, dataPad.toLong())
+                                recWritten += writeCpioEntry(out, hdr, dst, buf, mode, rIno, recMagic)
+                                recMoved++
+                                continue
+                            }
+                            if (needRecIsolate && isReg && norm == "system/bin/load-touch-modules.sh" && fileSize <= 256 * 1024) {
+                                val buf = ByteArray(fileSize.toInt())
+                                if (!readFully(inp, buf, buf.size)) throw IllegalStateException("Truncated load-touch-modules.sh")
+                                if (dataPad > 0) skipFully(inp, dataPad.toLong())
+                                val stxt = String(buf, Charsets.UTF_8)
+                                if (!stxt.contains("rodin-fallback") && stxt.contains(OLD_MODULE_DIRS)) {
+                                    val updated = stxt.replace(OLD_MODULE_DIRS, NEW_MODULE_DIRS)
+                                    recWritten += writeCpioEntry(out, hdr, norm, updated.toByteArray(Charsets.UTF_8), mode, rIno, recMagic)
+                                } else {
+                                    recWritten += writeCpioEntry(out, hdr, norm, buf, mode, rIno, recMagic)
+                                }
+                                continue
+                            }
+                            recWritten += copyStreamEntry(inp, out, hdr, nameRaw, namePad, fileSize, dataPad)
+                        }
+                        pad512(out, recWritten)
+                    }
+                }
+
+                outRecCodec = if (wantLz4) "lz4_legacy" else "zstd"
+                var candidate = compressFileToBytes(recOut, outRecCodec)
+                if (outRecCodec == "lz4_legacy" && newPlatBlob.size.toLong() + candidate.size.toLong() >= budgetBytes) {
+                    if (forceLz4) {
+                        throw IllegalStateException(
+                            "LZ4 recovery (${"%.2f".format(candidate.size / 1_048_576f)} MiB) + platform " +
+                                "(${"%.2f".format(newPlatBlob.size / 1_048_576f)} MiB) exceeds ${budgetBytes / 1_000_000} MB budget."
+                        )
+                    } else {
+                        outRecCodec = "zstd"
+                        candidate = compressFileToBytes(recOut, outRecCodec)
+                    }
+                }
+                recBlob = candidate
+            }
+
+            return UniversalBaseResult(
+                platformBlob = newPlatBlob,
+                recoveryBlob = recBlob,
+                stats = UniversalBaseStats(
+                    modulesExtracted = modulesWritten,
+                    metadataFiles = metaFiles,
+                    vermagic = vermagic,
+                    metadataFsType = userMetaFs ?: "f2fs",
+                    moduleLayout = if (hasSubdirKos) "versioned" else "flat",
+                    scpKosGuarded = scpKosGuarded,
+                    recoveryUntouched = recBlob == null,
+                    recoveryFallbackIsolated = recMoved,
+                    fstabSources = fstabSrcLabel,
+                    platformCodec = platCodec,
+                    recoveryCodec = outRecCodec,
+                    baseMode = if (useRomDtbCmdline) "rom-dtb-cmdline" else "universal-base",
+                ),
+            )
+        } finally {
+            userPlatIn.delete()
+            newPlatOut.delete()
+            recIn.delete()
+            recOut.delete()
+        }
+    }
+
     // ------------------------------------------------------------------ Public Pipeline
 
     fun transformPlatformAndRecovery(

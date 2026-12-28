@@ -75,6 +75,7 @@ object VendorBootPatcher {
         val recoveryCodec: String,
         val summaryLine: String,
         val cpioStats: RamdiskCpioPatcher.TransformStats? = null,
+        val universalStats: RamdiskCpioPatcher.UniversalBaseStats? = null,
     )
 
     private fun le32(b: ByteArray, off: Int): UInt =
@@ -637,6 +638,184 @@ object VendorBootPatcher {
             recoveryCodec = recCodec,
             summaryLine = summary,
             cpioStats = cpioResult?.stats,
+        )
+    }
+
+    /**
+     * Builds the custom image using OUR proven Universal.img as the base container
+     * (header, cmdline, bootconfig, MTK-wrapped usb-offload-patched DTB, dual-path
+     * fstab.mt6899, and untouched zstd -19 recovery entry[1]), injecting ONLY the
+     * user's kernel modules from their ROM's vendor_boot.img into entry[0].
+     *
+     * Set useRomDtbCmdline = true only for exotic custom kernels requiring their own
+     * DTB/cmdline/bootconfig (still keeps clean dual-path fstab + user modules + untouched recovery).
+     */
+    fun buildUniversalWithUserModules(
+        userFile: File,
+        uniFile: File,
+        outFile: File,
+        workDir: File,
+        kernelZstd: String = "unknown",
+        forceLz4: Boolean = false,
+        useRomDtbCmdline: Boolean = false,
+        budget: Int = DEFAULT_BUDGET,
+        outSize: Int = DEFAULT_SIZE,
+    ): PatchOutput {
+        val userRaw = userFile.readBytes()
+        val uniRaw = uniFile.readBytes()
+        val user = parseVb(userRaw, "ROM vendor_boot")
+        val uni = parseVb(uniRaw, "Universal recovery image")
+        val base = if (useRomDtbCmdline) user else uni
+        val baseRaw = if (useRomDtbCmdline) userRaw else uniRaw
+        val avbDropped = hasAvbFooter(baseRaw)
+
+        var uniPlatOff = -1; var uniPlatSize = 0
+        var uniRecOff = -1; var uniRecSize = 0
+        for (i in 0 until uni.entryNum) {
+            val t = uni.entryType(i)
+            if (t == TYPE_PLATFORM && uniPlatOff < 0 && uni.entrySizeOf(i) > 0) {
+                uniPlatOff = uni.entryDataOffset(i)
+                uniPlatSize = uni.entrySizeOf(i)
+            } else if (t == TYPE_RECOVERY && uniRecOff < 0 && uni.entrySizeOf(i) > 0) {
+                uniRecOff = uni.entryDataOffset(i)
+                uniRecSize = uni.entrySizeOf(i)
+            }
+        }
+        if (uniPlatOff < 0 || uniRecOff < 0) {
+            throw IllegalArgumentException("Universal image must contain both platform (type 1) and recovery (type 2) ramdisks")
+        }
+
+        var userPlatOff = -1; var userPlatSize = 0
+        for (i in 0 until user.entryNum) {
+            if (user.entryType(i) == TYPE_PLATFORM && user.entrySizeOf(i) > 0) {
+                userPlatOff = user.entryDataOffset(i)
+                userPlatSize = user.entrySizeOf(i)
+                break
+            }
+        }
+        if (userPlatOff < 0) {
+            throw IllegalArgumentException("Selected vendor_boot.img has no platform (type 1) ramdisk")
+        }
+
+        val uniPlatCodec = detectCodec(uniRaw, uniPlatOff, uniPlatSize)
+        val uniRecCodec = detectCodec(uniRaw, uniRecOff, uniRecSize)
+        val userPlatCodec = detectCodec(userRaw, userPlatOff, userPlatSize)
+
+        val uRes = RamdiskCpioPatcher.buildFromUniversalBase(
+            workDir = workDir,
+            uniPlatRaw = uniRaw,
+            uniPlatOff = uniPlatOff,
+            uniPlatLen = uniPlatSize,
+            uniPlatCodec = uniPlatCodec,
+            uniRecRaw = uniRaw,
+            uniRecOff = uniRecOff,
+            uniRecLen = uniRecSize,
+            uniRecCodec = uniRecCodec,
+            userPlatRaw = userRaw,
+            userPlatOff = userPlatOff,
+            userPlatLen = userPlatSize,
+            userPlatCodec = userPlatCodec,
+            kernelZstd = kernelZstd,
+            forceLz4 = forceLz4,
+            useRomDtbCmdline = useRomDtbCmdline,
+            budgetBytes = budget.toLong(),
+        )
+
+        val finalRecData = uRes.recoveryBlob ?: uniRaw
+        val finalRecOff = if (uRes.recoveryBlob != null) 0 else uniRecOff
+        val finalRecSize = uRes.recoveryBlob?.size ?: uniRecSize
+
+        val ents = mutableListOf<OutEntry>()
+        ents.add(OutEntry(uRes.platformBlob, 0, uRes.platformBlob.size, TYPE_PLATFORM, null, 0))
+        ents.add(OutEntry(finalRecData, finalRecOff, finalRecSize, TYPE_RECOVERY, null, 0))
+
+        var lz4EofPadded = 0
+        if (detectCodec(ents[0].data, ents[0].off, ents[0].size) == "lz4_legacy" &&
+            detectCodec(ents[1].data, ents[1].off, ents[1].size) != "lz4_legacy" &&
+            lz4LegacyNeedsEof(ents[0].data, ents[0].off, ents[0].size)
+        ) {
+            ents[0].padEof = 4
+            lz4EofPadded = 1
+        }
+
+        val platTotalSize = ents[0].size + ents[0].padEof
+        val totalRd = platTotalSize.toLong() + ents[1].size.toLong()
+        if (totalRd >= budget.toLong()) {
+            throw IllegalStateException(
+                "Combined ramdisks (${"%.2f".format(totalRd / 1_048_576f)} MiB) exceed ${budget / 1_000_000} MB budget"
+            )
+        }
+
+        val (dtb, dtbRemoved) = dtbPatch(baseRaw, base.dtbStart, base.dtbDelta + base.dtbSize)
+        val entrySize = base.entrySize
+        val dtbStart = alignUp(PAGE + totalRd.toInt())
+        val tableStart = alignUp(dtbStart + dtb.size)
+        val tableSize = ents.size * entrySize
+        val bcStart = alignUp(tableStart + tableSize)
+        val end = alignUp(bcStart + base.bootconfigSize)
+        if (end > outSize) {
+            throw IllegalStateException("Repacked image ($end B) exceeds partition limit ($outSize B)")
+        }
+
+        val out = ByteArray(outSize)
+        System.arraycopy(baseRaw, 0, out, 0, PAGE)
+        putLe32(out, HDR_RAMDISK_SIZE, totalRd.toUInt())
+        putLe32(out, HDR_DTB_SIZE, (dtb.size - base.dtbDelta).toUInt())
+        putLe32(out, HDR_TABLE_SIZE, tableSize.toUInt())
+        putLe32(out, HDR_ENTRY_NUM, ents.size.toUInt())
+        putLe32(out, HDR_ENTRY_SIZE, entrySize.toUInt())
+        putLe32(out, HDR_BOOTCONFIG_SIZE, base.bootconfigSize.toUInt())
+
+        var pos = PAGE
+        for (i in ents.indices) {
+            val e = ents[i]
+            val rowPos = tableStart + i * entrySize
+            System.arraycopy(e.data, e.off, out, pos, e.size)
+            if (e.type == TYPE_RECOVERY) {
+                val nm = "recovery".toByteArray(Charsets.US_ASCII)
+                System.arraycopy(nm, 0, out, rowPos + ENTRY_NAME_OFF, nm.size)
+            }
+            putLe32(out, rowPos + 8, e.type.toUInt())
+            putLe32(out, rowPos, (e.size + e.padEof).toUInt())
+            putLe32(out, rowPos + 4, (pos - PAGE).toUInt())
+            pos += e.size + e.padEof
+        }
+
+        System.arraycopy(dtb, 0, out, dtbStart, dtb.size)
+        if (base.bootconfigSize > 0) {
+            System.arraycopy(baseRaw, base.bootconfigStart, out, bcStart, base.bootconfigSize)
+        }
+
+        val chk = parseVb(out, "repacked output")
+        if (chk.ramdiskSize != totalRd.toInt() || chk.entryNum != 2 || chk.bootconfigSize != base.bootconfigSize) {
+            throw IllegalStateException("Self-verification of Universal-base repacked output failed")
+        }
+
+        FileOutputStream(outFile).use { it.write(out) }
+
+        val summary = "ok mode=${uRes.stats.baseMode} modules=${uRes.stats.modulesExtracted} " +
+            "vermagic=${uRes.stats.vermagic.ifBlank { "unknown" }} " +
+            "platform_bytes=$platTotalSize recovery_bytes=$finalRecSize " +
+            "bootconfig_bytes=${base.bootconfigSize} dtb_props_removed=$dtbRemoved " +
+            "avb_footer_dropped=${if (avbDropped) 1 else 0} ramdisk_bytes=$totalRd " +
+            "budget_margin=${budget.toLong() - totalRd} platform_codec=${uRes.stats.platformCodec} " +
+            "recovery_codec=${uRes.stats.recoveryCodec} rec_untouched=${uRes.stats.recoveryUntouched} " +
+            "lz4_eof_padded=$lz4EofPadded"
+
+        return PatchOutput(
+            replacedRecovery = true,
+            platformBytes = platTotalSize,
+            recoveryBytes = finalRecSize,
+            bootconfigBytes = base.bootconfigSize,
+            dtbPropsRemoved = dtbRemoved,
+            avbFooterDropped = avbDropped,
+            lz4EofPadded = lz4EofPadded,
+            ramdiskBytes = totalRd,
+            budgetMargin = budget.toLong() - totalRd,
+            platformCodec = uRes.stats.platformCodec,
+            recoveryCodec = uRes.stats.recoveryCodec,
+            summaryLine = summary,
+            universalStats = uRes.stats,
         )
     }
 }

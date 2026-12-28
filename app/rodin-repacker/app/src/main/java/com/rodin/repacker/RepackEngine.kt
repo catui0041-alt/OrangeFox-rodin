@@ -196,7 +196,7 @@ object RepackEngine {
                     readTimeout = 20_000
                     instanceFollowRedirects = true
                     if (acceptHeader != null) setRequestProperty("Accept", acceptHeader)
-                    setRequestProperty("User-Agent", "RodinRepacker/1.3")
+                    setRequestProperty("User-Agent", "RodinRepacker/2.0")
                 }
                 val code = conn.responseCode
                 if (code !in 200..299) {
@@ -269,7 +269,7 @@ object RepackEngine {
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "RodinRepacker/1.3")
+            setRequestProperty("User-Agent", "RodinRepacker/2.0")
         }
         val code = conn.responseCode
         if (code !in 200..299) throw IllegalStateException("Download HTTP $code")
@@ -325,6 +325,7 @@ object RepackEngine {
         recImg: File,
         hasBackup: Boolean,
         forceLz4: Boolean = false,
+        useRomDtbCmdline: Boolean = false,
         onStatus: (String) -> Unit,
     ): RepackResult = withContext(Dispatchers.IO) {
         val wd = workDir(context)
@@ -333,13 +334,14 @@ object RepackEngine {
         val kzstd = checkKernelZstd(allowRoot = hasBackup)
 
         onStatus("repack")
-        val pOut = VendorBootPatcher.repack(
-            curFile = curImg,
-            recFile = recImg,
+        val pOut = VendorBootPatcher.buildUniversalWithUserModules(
+            userFile = curImg,
+            uniFile = recImg,
             outFile = outTmp,
             workDir = wd,
             kernelZstd = kzstd,
             forceLz4 = forceLz4,
+            useRomDtbCmdline = useRomDtbCmdline,
         )
         if (!outTmp.exists() || outTmp.length() != EXPECTED_SIZE) {
             throw IllegalStateException("Unexpected output size: ${outTmp.length()} bytes")
@@ -380,8 +382,12 @@ object RepackEngine {
         val fullLog = buildString {
             appendLine("=== VendorBootPatcher (pure Kotlin) ===")
             appendLine(pOut.summaryLine)
+            pOut.universalStats?.let {
+                appendLine("=== Universal Base Build (v2.0.0) ===")
+                appendLine(it.summary())
+            }
             pOut.cpioStats?.let {
-                appendLine("=== CPIO Protection (v1.3.0) ===")
+                appendLine("=== CPIO Protection ===")
                 appendLine(it.summary())
             }
             appendLine("=== post-write inspect ===")
