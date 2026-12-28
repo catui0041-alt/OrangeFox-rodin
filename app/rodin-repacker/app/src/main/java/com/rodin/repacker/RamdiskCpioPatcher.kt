@@ -20,9 +20,9 @@ import kotlin.math.min
  * and LZ4-legacy / zstd transcoder for Xiaomi rodin (MT6899).
  *
  * Solves all four causes behind "Universal.img works, app-repacked.img fails":
- *   1. Isolates flat recovery lib/modules/*.ko into lib/modules/rodin-fallback/
+ *   1. Isolates flat recovery flat .ko files in lib/modules/ into lib/modules/rodin-fallback/
  *      so entry[1] never overwrites the user's own kernel modules in entry[0].
- *   2. Sanitizes HyperOS/MIUI stock-recovery conflicts (DROP_EXACT + res/* +
+ *   2. Sanitizes HyperOS/MIUI stock-recovery conflicts (DROP_EXACT + res/ +
  *      relocates android.hardware.boot-service.mtk.xml -> vendor/etc/vintf)
  *      and strips stale avb/avb_keys flags from first_stage_ramdisk fstab files.
  *   3. Injects ELF64-guarded copies of any platform scp.ko / goodix_core_rodin.ko
