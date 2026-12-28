@@ -74,6 +74,7 @@ object VendorBootPatcher {
         val platformCodec: String,
         val recoveryCodec: String,
         val summaryLine: String,
+        val cpioStats: RamdiskCpioPatcher.TransformStats? = null,
     )
 
     private fun le32(b: ByteArray, off: Int): UInt =
@@ -447,6 +448,9 @@ object VendorBootPatcher {
         outFile: File,
         budget: Int = DEFAULT_BUDGET,
         outSize: Int = DEFAULT_SIZE,
+        workDir: File? = null,
+        kernelZstd: String = "unknown",
+        forceLz4: Boolean = false,
     ): PatchOutput {
         val curRaw = curFile.readBytes()
         val uniRaw = recFile.readBytes()
@@ -466,18 +470,63 @@ object VendorBootPatcher {
         if (recOff < 0) {
             throw IllegalArgumentException("OrangeFox image has no recovery ramdisk fragment")
         }
-        val recCodec = detectCodec(uniRaw, recOff, recSize)
+        var recCodec = detectCodec(uniRaw, recOff, recSize)
+
+        var srcPlatOff = -1
+        var srcPlatSize = 0
+        var srcPlatCodec = "none"
+        for (i in 0 until cur.entryNum) {
+            if (cur.entryType(i) == TYPE_PLATFORM && cur.entrySizeOf(i) > 0) {
+                srcPlatOff = cur.entryDataOffset(i)
+                srcPlatSize = cur.entrySizeOf(i)
+                srcPlatCodec = detectCodec(curRaw, srcPlatOff, srcPlatSize)
+                break
+            }
+        }
+
+        val cpioResult = if (workDir != null && srcPlatOff >= 0) {
+            RamdiskCpioPatcher.transformPlatformAndRecovery(
+                workDir = workDir,
+                platRaw = curRaw,
+                platOff = srcPlatOff,
+                platLen = srcPlatSize,
+                platCodec = srcPlatCodec,
+                recRaw = uniRaw,
+                recOff = recOff,
+                recLen = recSize,
+                recCodec = recCodec,
+                kernelZstd = kernelZstd,
+                forceLz4 = forceLz4,
+                budgetBytes = budget.toLong(),
+            )
+        } else {
+            null
+        }
+        val platOverride = cpioResult?.platformBlob
+        val recOverride = cpioResult?.recoveryBlob
+        val finalRecData = recOverride ?: uniRaw
+        val finalRecOff = if (recOverride != null) 0 else recOff
+        val finalRecSize = recOverride?.size ?: recSize
+        if (cpioResult != null) {
+            recCodec = cpioResult.stats.recoveryCodec
+        }
 
         val ents = mutableListOf<OutEntry>()
         var replaced = false
+        var platReplaced = false
         var platSize = 0
         var platCodec = "none"
         for (i in 0 until cur.entryNum) {
             val type = cur.entryType(i)
             val rowOff = cur.rowOffset(i)
             if (type == TYPE_RECOVERY && !replaced) {
-                ents.add(OutEntry(uniRaw, recOff, recSize, type, curRaw, rowOff))
+                ents.add(OutEntry(finalRecData, finalRecOff, finalRecSize, type, curRaw, rowOff))
                 replaced = true
+            } else if (type == TYPE_PLATFORM && !platReplaced && platOverride != null) {
+                ents.add(OutEntry(platOverride, 0, platOverride.size, type, curRaw, rowOff))
+                platReplaced = true
+                platSize = platOverride.size
+                platCodec = cpioResult!!.stats.platformCodec
             } else {
                 val eoff = cur.entryDataOffset(i)
                 val esz = cur.entrySizeOf(i)
@@ -492,7 +541,7 @@ object VendorBootPatcher {
             if (ents.size >= MAX_ENTRIES) {
                 throw IllegalStateException("Too many ramdisk entries")
             }
-            ents.add(OutEntry(uniRaw, recOff, recSize, TYPE_RECOVERY, null, 0))
+            ents.add(OutEntry(finalRecData, finalRecOff, finalRecSize, TYPE_RECOVERY, null, 0))
         }
 
         // Pad unterminated lz4_legacy entry with 4 zero bytes when followed by non-lz4_legacy
@@ -568,7 +617,7 @@ object VendorBootPatcher {
         FileOutputStream(outFile).use { it.write(out) }
 
         val summary = "ok replaced_recovery=${if (replaced) 1 else 0} " +
-            "platform_bytes=$platSize recovery_bytes=$recSize " +
+            "platform_bytes=$platSize recovery_bytes=$finalRecSize " +
             "bootconfig_bytes=${cur.bootconfigSize} dtb_props_removed=$dtbRemoved " +
             "avb_footer_dropped=${if (avbDropped) 1 else 0} ramdisk_bytes=$totalRd " +
             "budget_margin=${budget.toLong() - totalRd} platform_codec=$platCodec " +
@@ -577,7 +626,7 @@ object VendorBootPatcher {
         return PatchOutput(
             replacedRecovery = replaced,
             platformBytes = platSize,
-            recoveryBytes = recSize,
+            recoveryBytes = finalRecSize,
             bootconfigBytes = cur.bootconfigSize,
             dtbPropsRemoved = dtbRemoved,
             avbFooterDropped = avbDropped,
@@ -587,6 +636,7 @@ object VendorBootPatcher {
             platformCodec = platCodec,
             recoveryCodec = recCodec,
             summaryLine = summary,
+            cpioStats = cpioResult?.stats,
         )
     }
 }

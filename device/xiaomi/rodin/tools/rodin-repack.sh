@@ -399,20 +399,18 @@ PY
 sanitize_platform_if_needed() {
   in_cpio="$1"
   out_cpio="$2"
-  python3 - "$in_cpio" "$out_cpio" <<'PY'
+  overlay_dir="${3:-}"
+  python3 - "$in_cpio" "$out_cpio" "$overlay_dir" <<'PY'
+import re
 import stat
+import struct
 import sys
 from pathlib import Path
 
 CPIO_MAGICS = (b"070701", b"070702")
 BOOT_MANIFEST_SRC = "system/etc/vintf/manifest/android.hardware.boot-service.mtk.xml"
 BOOT_MANIFEST_DST = "vendor/etc/vintf/manifest/android.hardware.boot-service.mtk.xml"
-CONFLICT_MARKERS = {
-    "system/etc/init/hw/init.rc",
-    "miui.factoryreset.rc",
-    "system/bin/recovery",
-    BOOT_MANIFEST_SRC,
-}
+FSTAB_RE = re.compile(r"^first_stage_ramdisk/(?:.+/)?fstab\.[^/]+$")
 DROP_EXACT = {
     "miui.factoryreset.rc",
     "miui.factoryreset.fstab",
@@ -440,6 +438,21 @@ DROP_EXACT = {
     "system/lib64/librecovery_ui.so",
 }
 
+ARM64_PACIASP = bytes.fromhex("3f2303d5")
+ARM64_BTI_C = bytes.fromhex("5f2403d5")
+ARM64_RET_ZERO = bytes.fromhex("00008052c0035fd6")
+MODULE_TARGETS = {
+    "scp.ko": ("init_module",),
+    "goodix_core_rodin.ko": (
+        "scp_tp_get_reserve_mem", "scp_tp_ipi_send", "scp_tp_sendparam",
+        "scp_tp_init", "scp_tp_exit", "scp_tp_switch",
+    ),
+    "focaltech_touch_rodin.ko": (
+        "scp_tp_get_reserve_mem", "scp_tp_ipi_send", "scp_tp_sendparam",
+        "scp_tp_init", "scp_tp_exit", "scp_tp_switch",
+    ),
+}
+
 def align4(n):
     return (n + 3) & ~3
 
@@ -455,8 +468,8 @@ def make_dir_entry(path, ino, magic=b"070701"):
     out.extend(b"\x00" * (align4(len(out)) - len(out)))
     return bytes(out)
 
-def rewrite_entry_name(header, new_name, payload):
-    name_bytes = new_name.encode("utf-8") + b"\x00"
+def rewrite_entry_payload(header, norm_name, payload):
+    name_bytes = norm_name.encode("utf-8") + b"\x00"
     magic = header[:6]
     check = (sum(payload) & 0xFFFFFFFF) if magic == b"070702" else 0
     new_header = (
@@ -473,15 +486,90 @@ def rewrite_entry_name(header, new_name, payload):
     out.extend(b"\x00" * (align4(len(payload)) - len(payload)))
     return bytes(out)
 
+def strip_avb_flags_from_fstab(text):
+    removed = 0
+    out_lines = []
+    for raw_line in text.splitlines(keepends=True):
+        stripped = raw_line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            out_lines.append(raw_line)
+            continue
+        newline = ""
+        body = raw_line
+        if body.endswith("\r\n"):
+            newline, body = "\r\n", body[:-2]
+        elif body.endswith("\n"):
+            newline, body = "\n", body[:-1]
+        parts = re.split(r"(\s+)", body.strip())
+        if len(parts) < 9:
+            out_lines.append(raw_line)
+            continue
+        flags = [f for f in parts[8].split(",") if f]
+        kept = []
+        for f in flags:
+            if f == "avb" or f.startswith("avb=") or f.startswith("avb_keys="):
+                removed += 1
+            else:
+                kept.append(f)
+        parts[8] = ",".join(kept) if kept else "defaults"
+        lead_ws = body[: len(body) - len(body.lstrip())]
+        out_lines.append(lead_ws + "".join(parts) + newline)
+    return "".join(out_lines), removed
+
+def guard_elf64_module(blob, wanted):
+    if len(blob) < 64 or blob[:4] != b"\x7fELF" or blob[4] != 2 or blob[5] != 1:
+        return None, 0
+    if struct.unpack_from("<H", blob, 18)[0] != 183:
+        return None, 0
+    e_shoff = struct.unpack_from("<Q", blob, 40)[0]
+    e_shentsize, e_shnum = struct.unpack_from("<HH", blob, 58)
+    if e_shoff == 0 or e_shnum == 0 or e_shentsize < 64:
+        return None, 0
+    sections = []
+    for i in range(e_shnum):
+        off = e_shoff + i * e_shentsize
+        if off + 64 > len(blob):
+            return None, 0
+        sh_type = struct.unpack_from("<I", blob, off + 4)[0]
+        sh_offset, sh_size = struct.unpack_from("<QQ", blob, off + 24)
+        sh_link = struct.unpack_from("<I", blob, off + 40)[0]
+        sh_entsize = struct.unpack_from("<Q", blob, off + 56)[0]
+        sections.append((sh_type, sh_offset, sh_size, sh_link, sh_entsize))
+    data = bytearray(blob)
+    patched = 0
+    for sh_type, sh_offset, sh_size, sh_link, sh_entsize in sections:
+        if sh_type != 2 or sh_entsize < 24 or sh_link >= len(sections):
+            continue
+        str_off, str_size = sections[sh_link][1], sections[sh_link][2]
+        strtab = blob[str_off:str_off + str_size]
+        for idx in range(sh_size // sh_entsize):
+            so = sh_offset + idx * sh_entsize
+            st_name, _st_info, _st_other, st_shndx, st_value, st_size = struct.unpack_from("<IBBHQQ", blob, so)
+            if st_name >= len(strtab) or st_shndx == 0 or st_shndx >= len(sections):
+                continue
+            nul = strtab.find(b"\x00", st_name)
+            name = strtab[st_name:nul if nul != -1 else len(strtab)].decode("ascii", "ignore")
+            if name not in wanted or st_size < 8:
+                continue
+            foff = sections[st_shndx][1] + st_value
+            if foff + 8 > len(data):
+                continue
+            cur = bytes(data[foff:foff + 8])
+            if cur == ARM64_RET_ZERO:
+                continue
+            if cur[:4] in (ARM64_PACIASP, ARM64_BTI_C):
+                data[foff:foff + 8] = ARM64_RET_ZERO
+                patched += 1
+    return (bytes(data), patched) if patched > 0 else (None, 0)
+
 data = Path(sys.argv[1]).read_bytes()
+overlay_dir = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
 pos = 0
 total = len(data)
 entries = []
 first_magic = b"070701"
 max_ino = 0
 trailer_blob = b""
-found_conflict = False
-boot_manifest = None
 ko_before = 0
 
 while pos + 110 <= total:
@@ -493,6 +581,7 @@ while pos + 110 <= total:
         first_magic = magic
     header = data[pos:pos + 110]
     ino = int(header[6:14], 16)
+    mode = int(header[14:22], 16)
     if ino > max_ino:
         max_ino = ino
     filesize = int(header[54:62], 16)
@@ -510,37 +599,59 @@ while pos + 110 <= total:
         trailer_blob = data[pos:next_pos]
         break
     norm = name[2:] if name.startswith("./") else name
-    if norm in CONFLICT_MARKERS:
-        found_conflict = True
     if norm.startswith("lib/modules/") and norm.endswith(".ko"):
         ko_before += 1
-    entries.append((norm, header, data[data_start:data_end], data[pos:next_pos]))
+    entries.append((norm, mode, header, data[data_start:data_end], data[pos:next_pos]))
     pos = next_pos
 
 if not trailer_blob:
     print("CLEAN_OR_INVALID=no_trailer")
     sys.exit(2)
-if not found_conflict:
-    print("STATUS=clean")
-    sys.exit(10)
 
 out = bytearray()
 kept = set()
 dropped = 0
 relocated = 0
+avb_stripped = 0
+guarded_kos = 0
 ko_after = 0
+boot_manifest = None
+modified = False
 
-for norm, header, payload, raw_entry in entries:
+for norm, mode, header, payload, raw_entry in entries:
+    is_reg = (mode & 0o170000) == 0o100000
     if norm == BOOT_MANIFEST_SRC:
         boot_manifest = (header, payload)
         relocated += 1
-    elif norm in DROP_EXACT or norm == "res" or norm.startswith("res/"):
+        modified = True
+        continue
+    if norm in DROP_EXACT or norm == "res" or norm.startswith("res/"):
         dropped += 1
-    else:
-        out.extend(raw_entry)
-        kept.add(norm)
-        if norm.startswith("lib/modules/") and norm.endswith(".ko"):
-            ko_after += 1
+        modified = True
+        continue
+    if is_reg and FSTAB_RE.match(norm):
+        try:
+            new_text, removed = strip_avb_flags_from_fstab(payload.decode("utf-8"))
+        except UnicodeDecodeError:
+            removed = 0
+        if removed > 0:
+            avb_stripped += removed
+            modified = True
+            out.extend(rewrite_entry_payload(header, norm, new_text.encode("utf-8")))
+            kept.add(norm)
+            continue
+    if is_reg and norm.startswith("lib/modules/") and norm.endswith(".ko"):
+        ko_after += 1
+        base_ko = norm.rsplit("/", 1)[-1]
+        if overlay_dir and base_ko in MODULE_TARGETS:
+            guarded, n_patch = guard_elf64_module(payload, set(MODULE_TARGETS[base_ko]))
+            if guarded is not None and n_patch > 0:
+                dst = overlay_dir / norm
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(guarded)
+                guarded_kos += 1
+    out.extend(raw_entry)
+    kept.add(norm)
 
 if boot_manifest is not None:
     for parent in ("vendor", "vendor/etc", "vendor/etc/vintf", "vendor/etc/vintf/manifest"):
@@ -549,7 +660,7 @@ if boot_manifest is not None:
             out.extend(make_dir_entry(parent, max_ino, magic=first_magic))
             kept.add(parent)
     hdr, payload = boot_manifest
-    out.extend(rewrite_entry_name(hdr, BOOT_MANIFEST_DST, payload))
+    out.extend(rewrite_entry_payload(hdr, BOOT_MANIFEST_DST, payload))
     kept.add(BOOT_MANIFEST_DST)
 
 out.extend(trailer_blob)
@@ -560,11 +671,180 @@ if rem:
 if ko_after != ko_before:
     print(f"STATUS=error_ko_mismatch before={ko_before} after={ko_after}")
     sys.exit(3)
-for req in ("first_stage_ramdisk/fstab.mt6899", "system/bin/init", "system/bin/linker64"):
-    if req not in kept and req != "first_stage_ramdisk/fstab.mt6899":
-        pass
+
+if not modified:
+    print(f"STATUS=clean guarded={guarded_kos} modules={ko_after}")
+    sys.exit(10)
+
 Path(sys.argv[2]).write_bytes(bytes(out))
-print(f"STATUS=sanitized dropped={dropped} relocated={relocated} modules={ko_after} saved={len(data)-len(out)}")
+print(f"STATUS=sanitized dropped={dropped} relocated={relocated} avb_stripped={avb_stripped} guarded={guarded_kos} modules={ko_after} saved={len(data)-len(out)}")
+PY
+}
+
+patch_recovery_cpio() {
+  in_cpio="$1"
+  out_cpio="$2"
+  overlay_dir="${3:-}"
+  python3 - "$in_cpio" "$out_cpio" "$overlay_dir" <<'PY'
+import os
+import stat
+import sys
+from pathlib import Path
+
+CPIO_MAGICS = (b"070701", b"070702")
+OLD_DIRS = 'MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} ${VENDOR_DLKM_DIR}/lib/modules /lib/modules}"'
+NEW_DIRS = 'MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} /lib/modules ${VENDOR_DLKM_DIR}/lib/modules /lib/modules/rodin-fallback}"'
+
+def align4(n):
+    return (n + 3) & ~3
+
+def make_entry(path, mode, ino, payload=b"", magic=b"070701"):
+    name_bytes = path.encode("utf-8") + b"\x00"
+    nlink = 2 if stat.S_ISDIR(mode) else 1
+    check = (sum(payload) & 0xFFFFFFFF) if magic == b"070702" else 0
+    hdr = magic + (
+        f"{ino:08x}{mode:08x}{0:08x}{0:08x}{nlink:08x}{0:08x}"
+        f"{len(payload):08x}{0:08x}{0:08x}{0:08x}{0:08x}{len(name_bytes):08x}{check:08x}"
+    ).encode("ascii")
+    out = bytearray(hdr)
+    out.extend(name_bytes)
+    out.extend(b"\x00" * (align4(len(out)) - len(out)))
+    if payload:
+        out.extend(payload)
+        out.extend(b"\x00" * (align4(len(payload)) - len(payload)))
+    return bytes(out)
+
+def rewrite_entry(header, norm_name, payload):
+    name_bytes = norm_name.encode("utf-8") + b"\x00"
+    magic = header[:6]
+    check = (sum(payload) & 0xFFFFFFFF) if magic == b"070702" else 0
+    new_header = (
+        header[:54]
+        + f"{len(payload):08x}".encode("ascii")
+        + header[62:94]
+        + f"{len(name_bytes):08x}".encode("ascii")
+        + f"{check:08x}".encode("ascii")
+    )
+    out = bytearray(new_header)
+    out.extend(name_bytes)
+    out.extend(b"\x00" * (align4(len(out)) - len(out)))
+    out.extend(payload)
+    out.extend(b"\x00" * (align4(len(payload)) - len(payload)))
+    return bytes(out)
+
+data = Path(sys.argv[1]).read_bytes()
+overlay_dir = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+overlays = {}
+if overlay_dir and overlay_dir.is_dir():
+    for root, _, files in os.walk(overlay_dir):
+        for f in files:
+            fp = Path(root) / f
+            rel = fp.relative_to(overlay_dir).as_posix()
+            overlays[rel] = fp.read_bytes()
+
+pos = 0
+total = len(data)
+out = bytearray()
+first_magic = b"070701"
+max_ino = 0
+trailer_blob = b""
+dirs_seen = set()
+moved_kos = 0
+script_patched = 0
+injected = 0
+modified = False
+
+while pos + 110 <= total:
+    magic = data[pos:pos + 6]
+    if magic not in CPIO_MAGICS:
+        sys.exit(2)
+    if pos == 0:
+        first_magic = magic
+    header = data[pos:pos + 110]
+    ino = int(header[6:14], 16)
+    mode = int(header[14:22], 16)
+    if ino > max_ino:
+        max_ino = ino
+    filesize = int(header[54:62], 16)
+    namesize = int(header[94:102], 16)
+    name_start = pos + 110
+    name_end = name_start + namesize
+    name = data[name_start:name_end].rstrip(b"\x00").decode("utf-8", errors="surrogateescape")
+    data_start = align4(name_end)
+    data_end = data_start + filesize
+    next_pos = align4(data_end)
+    if data_end > total:
+        sys.exit(2)
+    if name == "TRAILER!!!":
+        trailer_blob = data[pos:next_pos]
+        break
+    norm = name[2:] if name.startswith("./") else name
+    if stat.S_ISDIR(mode):
+        dirs_seen.add(norm)
+    is_reg = (mode & 0o170000) == 0o100000
+    payload = data[data_start:data_end]
+
+    if norm in overlays:
+        pos = next_pos
+        modified = True
+        continue
+
+    if is_reg and norm.startswith("lib/modules/") and norm.count("/") == 2 and norm.endswith(".ko"):
+        if "lib/modules/rodin-fallback" not in dirs_seen:
+            for d in ("lib", "lib/modules", "lib/modules/rodin-fallback"):
+                if d not in dirs_seen:
+                    max_ino += 1
+                    out.extend(make_entry(d, stat.S_IFDIR | 0o755, max_ino, magic=first_magic))
+                    dirs_seen.add(d)
+        dst = "lib/modules/rodin-fallback/" + norm.rsplit("/", 1)[-1]
+        out.extend(rewrite_entry(header, dst, payload))
+        moved_kos += 1
+        modified = True
+        pos = next_pos
+        continue
+
+    if is_reg and norm == "system/bin/load-touch-modules.sh":
+        try:
+            stxt = payload.decode("utf-8")
+            if "rodin-fallback" not in stxt and OLD_DIRS in stxt:
+                stxt = stxt.replace(OLD_DIRS, NEW_DIRS, 1)
+                out.extend(rewrite_entry(header, norm, stxt.encode("utf-8")))
+                script_patched = 1
+                modified = True
+                pos = next_pos
+                continue
+        except UnicodeDecodeError:
+            pass
+
+    out.extend(data[pos:next_pos])
+    pos = next_pos
+
+if not trailer_blob:
+    sys.exit(2)
+
+for rel, blob in sorted(overlays.items()):
+    parts = rel.split("/")[:-1]
+    for i in range(1, len(parts) + 1):
+        d = "/".join(parts[:i])
+        if d not in dirs_seen:
+            max_ino += 1
+            out.extend(make_entry(d, stat.S_IFDIR | 0o755, max_ino, magic=first_magic))
+            dirs_seen.add(d)
+    max_ino += 1
+    out.extend(make_entry(rel, stat.S_IFREG | 0o644, max_ino, blob, magic=first_magic))
+    injected += 1
+    modified = True
+
+if not modified:
+    print("STATUS=clean")
+    sys.exit(10)
+
+out.extend(trailer_blob)
+rem = len(out) % 512
+if rem:
+    out.extend(b"\x00" * (512 - rem))
+Path(sys.argv[2]).write_bytes(bytes(out))
+print(f"STATUS=patched moved_kos={moved_kos} script_patched={script_patched} injected={injected}")
 PY
 }
 
@@ -813,8 +1093,11 @@ if [ "$HAS_INSPECT" -eq 1 ] && [ "$DO_RECOMPRESS" -eq 1 ]; then
   fi
 fi
 
-# Smart HyperOS platform CPIO auto-sanitization
+# Universal platform CPIO sanitization (MIUI conflict cleanup, fstab AVB strip,
+# ELF64 SCP/touch recovery-overlay generation) + recovery module isolation
 PLAT_BLOB_ARG=""
+OVERLAY_DIR="$WORK/guarded_overlays"
+mkdir -p "$OVERLAY_DIR"
 if [ "$HAS_INSPECT" -eq 1 ] && [ "$DO_SANITIZE" -eq 1 ] && [ "${SRC_PLAT_SZ:-0}" -gt 0 ]; then
   have_decomp=0
   case "$SRC_PLAT_CODEC" in
@@ -830,11 +1113,11 @@ if [ "$HAS_INSPECT" -eq 1 ] && [ "$DO_SANITIZE" -eq 1 ] && [ "${SRC_PLAT_SZ:-0}"
     plat_san="$WORK/plat_san.cpio"
     if "$VBPATCH_BIN" --extract 1 "$CUR_IMG" "$plat_raw" >/dev/null 2>&1 && \
        decompress_to "$SRC_PLAT_CODEC" "$plat_raw" "$plat_cpio"; then
-      san_out=$(sanitize_platform_if_needed "$plat_cpio" "$plat_san" 2>/dev/null)
+      san_out=$(sanitize_platform_if_needed "$plat_cpio" "$plat_san" "$OVERLAY_DIR" 2>/dev/null)
       san_rc=$?
       if [ "$san_rc" -eq 0 ] && [ -s "$plat_san" ]; then
         san_blob=""
-        if command -v zstd >/dev/null 2>&1 && [ "$KZSTD" != "no" ]; then
+        if [ "$SRC_PLAT_CODEC" = "zstd" ] && command -v zstd >/dev/null 2>&1 && [ "$KZSTD" != "no" ]; then
           san_blob="$WORK/plat_san.zst"
           zstd -19 -T1 -q -f "$plat_san" -o "$san_blob" 2>/dev/null || san_blob=""
         fi
@@ -842,17 +1125,69 @@ if [ "$HAS_INSPECT" -eq 1 ] && [ "$DO_SANITIZE" -eq 1 ] && [ "${SRC_PLAT_SZ:-0}"
           san_blob="$WORK/plat_san.lz4"
           lz4 -l -12 -f "$plat_san" "$san_blob" >/dev/null 2>&1 || san_blob=""
         fi
+        if [ -z "$san_blob" ] && command -v zstd >/dev/null 2>&1 && [ "$KZSTD" != "no" ]; then
+          san_blob="$WORK/plat_san.zst"
+          zstd -19 -T1 -q -f "$plat_san" -o "$san_blob" 2>/dev/null || san_blob=""
+        fi
         if [ -n "$san_blob" ] && [ -s "$san_blob" ]; then
           PLAT_BLOB_ARG="$san_blob"
           san_dropped=$(printf '%s\n' "$san_out" | kv_get dropped)
           san_reloc=$(printf '%s\n' "$san_out" | kv_get relocated)
+          san_avb=$(printf '%s\n' "$san_out" | kv_get avb_stripped)
+          san_grd=$(printf '%s\n' "$san_out" | kv_get guarded)
           san_mods=$(printf '%s\n' "$san_out" | kv_get modules)
-          ok "Auto-sanitized HyperOS platform (dropped=${san_dropped:-0}, relocated=${san_reloc:-0}, kept ${san_mods:-0} modules, $(format_mib "$(file_size "$san_blob")"))"
+          ok "Auto-sanitized HyperOS platform (dropped=${san_dropped:-0}, relocated=${san_reloc:-0}, avb_stripped=${san_avb:-0}, guarded_kos=${san_grd:-0}, kept ${san_mods:-0} modules, $(format_mib "$(file_size "$san_blob")"))"
+        fi
+      fi
+    fi
+
+    # Isolate legacy flat /lib/modules/*.ko in recovery CPIO -> /lib/modules/rodin-fallback/
+    # and inject any ELF64-guarded SCP/touch overlays without modifying platform .ko files.
+    rec_have_decomp=0
+    case "$REC_SRC_CODEC" in
+      zstd) command -v zstd >/dev/null 2>&1 && rec_have_decomp=1 ;;
+      lz4_legacy|lz4_frame) command -v lz4 >/dev/null 2>&1 && rec_have_decomp=1 ;;
+      gzip) command -v gzip >/dev/null 2>&1 && rec_have_decomp=1 ;;
+      cpio) rec_have_decomp=1 ;;
+    esac
+    if [ "$rec_have_decomp" -eq 1 ]; then
+      rec_in_blob="$REC_ARG"
+      if [ -z "$RAW_REC_FLAG" ]; then
+        rec_in_blob="$WORK/rec_src.blob"
+        "$VBPATCH_BIN" --extract 2 "$REC_ARG" "$rec_in_blob" >/dev/null 2>&1 || rec_in_blob=""
+      fi
+      rec_cpio="$WORK/rec_src.cpio"
+      rec_patched="$WORK/rec_patched.cpio"
+      if [ -n "$rec_in_blob" ] && [ -s "$rec_in_blob" ] && \
+         decompress_to "$REC_SRC_CODEC" "$rec_in_blob" "$rec_cpio"; then
+        rec_out=$(patch_recovery_cpio "$rec_cpio" "$rec_patched" "$OVERLAY_DIR" 2>/dev/null)
+        rec_rc=$?
+        if [ "$rec_rc" -eq 0 ] && [ -s "$rec_patched" ]; then
+          rec_new_blob=""
+          if [ "$KZSTD" = "no" ] && command -v lz4 >/dev/null 2>&1; then
+            rec_new_blob="$WORK/rec_patched.lz4"
+            lz4 -l -12 -f "$rec_patched" "$rec_new_blob" >/dev/null 2>&1 || rec_new_blob=""
+          elif command -v zstd >/dev/null 2>&1; then
+            rec_new_blob="$WORK/rec_patched.zst"
+            zstd -15 -T0 -q -f "$rec_patched" -o "$rec_new_blob" 2>/dev/null || rec_new_blob=""
+          elif command -v lz4 >/dev/null 2>&1; then
+            rec_new_blob="$WORK/rec_patched.lz4"
+            lz4 -l -12 -f "$rec_patched" "$rec_new_blob" >/dev/null 2>&1 || rec_new_blob=""
+          fi
+          if [ -n "$rec_new_blob" ] && [ -s "$rec_new_blob" ]; then
+            REC_ARG="$rec_new_blob"
+            RAW_REC_FLAG="--recovery-blob"
+            REC_SRC_SZ=$(file_size "$rec_new_blob")
+            REC_SRC_CODEC=$(detect_blob_codec "$rec_new_blob")
+            r_moved=$(printf '%s\n' "$rec_out" | kv_get moved_kos)
+            r_inj=$(printf '%s\n' "$rec_out" | kv_get injected)
+            ok "Isolated recovery modules (moved_to_fallback=${r_moved:-0}, injected_guarded=${r_inj:-0}, codec=${REC_SRC_CODEC})"
+          fi
         fi
       fi
     fi
   elif [ "${SRC_PLAT_SZ:-0}" -gt "$HYPEROS_PLAT_BYTES" ]; then
-    warn "Source platform is $(format_mib "$SRC_PLAT_SZ") (>22 MiB) — likely stock HyperOS with MIUI recovery files that can conflict with OrangeFox."
+    warn "Source platform is $(format_mib "$SRC_PLAT_SZ") (>22 MiB) — likely stock HyperOS with MIUI recovery files that can conflict with recovery."
     warn "Use the published Universal .img directly on HyperOS, or install 'pkg install python zstd lz4' in Termux for auto-sanitization."
   fi
 fi

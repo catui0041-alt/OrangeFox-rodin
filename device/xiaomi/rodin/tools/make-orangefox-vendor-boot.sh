@@ -189,15 +189,27 @@ if [[ ! -e "${ROOT}/system/bin/adbd" && ! -e "${ROOT}/system/bin/minadbd" ]]; th
 fi
 [[ -z "${missing}" ]] || die "the recovery root is missing:${missing}"
 
-modules=0
+# Isolate fallback recovery modules under /lib/modules/rodin-fallback/ so the
+# recovery ramdisk never overwrites a ROM/kernel's own flat /lib/modules/*.ko.
 if [[ -d "${ROOT}/lib/modules" ]]; then
-    modules="$(find "${ROOT}/lib/modules" -maxdepth 1 -name '*.ko' -print 2>/dev/null | wc -l | tr -d ' ')"
+    shopt -s nullglob
+    flat_kos=( "${ROOT}/lib/modules"/*.ko )
+    shopt -u nullglob
+    if (( ${#flat_kos[@]} > 0 )); then
+        mkdir -p "${ROOT}/lib/modules/rodin-fallback"
+        mv -f "${flat_kos[@]}" "${ROOT}/lib/modules/rodin-fallback/"
+    fi
+fi
+
+modules=0
+if [[ -d "${ROOT}/lib/modules/rodin-fallback" ]]; then
+    modules="$(find "${ROOT}/lib/modules/rodin-fallback" -maxdepth 1 -name '*.ko' -print 2>/dev/null | wc -l | tr -d ' ')"
 fi
 (( modules <= 7 )) || die "the recovery fragment carries ${modules} modules; expected at most 7"
 
-if [[ -d "${ROOT}/lib/modules" && "${modules}" -gt 0 ]]; then
+if [[ -d "${ROOT}/lib/modules/rodin-fallback" && "${modules}" -gt 0 ]]; then
     echo "== guarding recovery SCP/touch kernel modules by ELF symbol"
-    python3 "${SCRIPT_DIR}/prepare_recovery_modules.py" "${ROOT}/lib/modules"
+    python3 "${SCRIPT_DIR}/prepare_recovery_modules.py" "${ROOT}/lib/modules/rodin-fallback"
 fi
 
 echo "== packing the OrangeFox recovery fragment (zstd -19)"

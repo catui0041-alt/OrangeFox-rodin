@@ -150,6 +150,13 @@ fun RodinRepackerApp() {
 
     // Step 3/4 state
     var repackPhase by remember { mutableStateOf("") }
+    var forceLz4 by remember { mutableStateOf(false) }
+    LaunchedEffect(step) {
+        if (step == 3) {
+            val kz = RepackEngine.checkKernelZstd(allowRoot = hasBackup)
+            if (kz == "no") forceLz4 = true
+        }
+    }
     var result by remember { mutableStateOf<RepackEngine.RepackResult?>(null) }
 
     // File pickers
@@ -416,6 +423,8 @@ fun RodinRepackerApp() {
                         phase = repackPhase,
                         sourceInfo = sourceInfo,
                         ofoxName = ofoxFile?.name ?: RepackEngine.OFOX_ASSET_NAME,
+                        forceLz4 = forceLz4,
+                        onToggleForceLz4 = { forceLz4 = it },
                         onStart = {
                             val cur = sourceFile ?: return@Step3Repack
                             val rec = ofoxFile ?: return@Step3Repack
@@ -428,6 +437,7 @@ fun RodinRepackerApp() {
                                         curImg = cur,
                                         recImg = rec,
                                         hasBackup = hasBackup,
+                                        forceLz4 = forceLz4,
                                         onStatus = { p -> repackPhase = p },
                                     )
                                     result = res
@@ -770,6 +780,8 @@ private fun Step3Repack(
     phase: String,
     sourceInfo: RepackEngine.ImageInfo?,
     ofoxName: String,
+    forceLz4: Boolean,
+    onToggleForceLz4: (Boolean) -> Unit,
     onStart: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -787,6 +799,25 @@ private fun Step3Repack(
             Text("• Recovery: $ofoxName", color = TextMuted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             Spacer(Modifier.height(4.dp))
             Text("• Output: Download/${RepackEngine.OUTPUT_DIR_NAME}/${RepackEngine.OUTPUT_FILE_NAME}", color = OrangeLight, fontSize = 12.sp)
+        }
+
+        InfoBox(accent = if (forceLz4) YellowWarn else CardBorder) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(s.forceLz4Title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    Text(s.forceLz4Desc, color = TextMuted, fontSize = 11.5.sp, lineHeight = 15.sp)
+                }
+                Switch(
+                    checked = forceLz4,
+                    onCheckedChange = onToggleForceLz4,
+                    enabled = !busy,
+                )
+            }
         }
 
         if (busy) {

@@ -68,6 +68,8 @@ data class AppStrings(
     val backupSaved: String,
     val kernelZstdLabel: String,
     val chooseLanguage: String,
+    val forceLz4Title: String,
+    val forceLz4Desc: String,
 )
 
 fun stringsFor(lang: AppLang): AppStrings = when (lang) {
@@ -138,6 +140,8 @@ val EnglishStrings = AppStrings(
     backupSaved = "Backup saved: Download/RodinRepacker/vendor_boot_backup.img",
     kernelZstdLabel = "Kernel zstd support",
     chooseLanguage = "Choose Language",
+    forceLz4Title = "Force LZ4 ramdisk (non-ZSTD custom kernels)",
+    forceLz4Desc = "Enable only if your custom kernel fails to boot zstd ramdisks. Automatically enabled when CONFIG_RD_ZSTD is missing.",
 )
 
 val ArabicStrings = AppStrings(
@@ -197,6 +201,8 @@ val ArabicStrings = AppStrings(
     backupSaved = "تم حفظ نسخة احتياطية: Download/RodinRepacker/vendor_boot_backup.img",
     kernelZstdLabel = "دعم الكيرنل لـ zstd",
     chooseLanguage = "اختر اللغة",
+    forceLz4Title = "إجبار ضغط LZ4 للريكفري (للكيرنلات المعدّلة بدون zstd)",
+    forceLz4Desc = "فعّل هذا الخيار فقط إذا فشل كيرنل جهازك في إقلاع zstd. يُفعَّل تلقائياً عند عدم وجود CONFIG_RD_ZSTD.",
 )
 
 val IndonesianStrings = EnglishStrings.copy(
@@ -252,6 +258,8 @@ val IndonesianStrings = EnglishStrings.copy(
     backupSaved = "Cadangan tersimpan: Download/RodinRepacker/vendor_boot_backup.img",
     kernelZstdLabel = "Dukungan zstd kernel",
     chooseLanguage = "Pilih Bahasa",
+    forceLz4Title = "Paksa ramdisk LZ4 (kernel kustom non-ZSTD)",
+    forceLz4Desc = "Aktifkan hanya jika kernel kustom gagal boot ramdisk zstd. Otomatis aktif jika CONFIG_RD_ZSTD tidak tersedia.",
 )
 
 val HindiStrings = EnglishStrings.copy(
@@ -305,6 +313,8 @@ val HindiStrings = EnglishStrings.copy(
     shaMismatch = "SHA-256 मिलान विफल। पुनः प्रयास करें।",
     repackFailed = "रीपैक विफल।",
     chooseLanguage = "भाषा चुनें",
+    forceLz4Title = "LZ4 ramdisk ज़बरदस्ती उपयोग करें (non-ZSTD कर्नेल)",
+    forceLz4Desc = "केवल तभी चालू करें जब कस्टम कर्नेल zstd ramdisk बूट न करे। CONFIG_RD_ZSTD न होने पर अपने आप चालू होता है।",
 )
 
 val SpanishStrings = EnglishStrings.copy(
@@ -358,6 +368,8 @@ val SpanishStrings = EnglishStrings.copy(
     shaMismatch = "Error de verificación SHA-256.",
     repackFailed = "Error al empaquetar.",
     chooseLanguage = "Elegir idioma",
+    forceLz4Title = "Forzar ramdisk LZ4 (kernels sin ZSTD)",
+    forceLz4Desc = "Actívalo solo si tu kernel personalizado no arranca zstd. Se activa automáticamente si falta CONFIG_RD_ZSTD.",
 )
 
 val PortugueseStrings = EnglishStrings.copy(
@@ -411,6 +423,8 @@ val PortugueseStrings = EnglishStrings.copy(
     shaMismatch = "Falha na verificação SHA-256.",
     repackFailed = "Falha ao empacotar.",
     chooseLanguage = "Escolher idioma",
+    forceLz4Title = "Forçar ramdisk LZ4 (kernels sem ZSTD)",
+    forceLz4Desc = "Ative apenas se o seu kernel personalizado não iniciar zstd. Ativado automaticamente se faltar CONFIG_RD_ZSTD.",
 )
 
 val ChineseStrings = EnglishStrings.copy(
@@ -464,6 +478,8 @@ val ChineseStrings = EnglishStrings.copy(
     shaMismatch = "SHA-256 校验失败。",
     repackFailed = "打包失败。",
     chooseLanguage = "选择语言",
+    forceLz4Title = "强制使用 LZ4 ramdisk（不支持 ZSTD 的内核）",
+    forceLz4Desc = "仅在自定义内核无法启动 zstd ramdisk 时开启。缺少 CONFIG_RD_ZSTD 时自动启用。",
 )
 
 val RussianStrings = EnglishStrings.copy(
@@ -517,4 +533,6 @@ val RussianStrings = EnglishStrings.copy(
     shaMismatch = "Ошибка проверки SHA-256.",
     repackFailed = "Ошибка перепаковки.",
     chooseLanguage = "Выберите язык",
+    forceLz4Title = "Принудительный LZ4 ramdisk (ядра без ZSTD)",
+    forceLz4Desc = "Включайте только если кастомное ядро не загружает zstd. Включается автоматически при отсутствии CONFIG_RD_ZSTD.",
 )

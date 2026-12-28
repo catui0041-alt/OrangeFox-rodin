@@ -61,7 +61,7 @@ SIH_ACTIVATE_FILE="${RODIN_HAPTIC_ACTIVATE:-/sys/bus/i2c/drivers/sih_haptic_688X
 HAPTIC_WAIT_ATTEMPTS="${RODIN_HAPTIC_WAIT_ATTEMPTS:-20}"
 HAPTIC_WAIT_STEP="${RODIN_HAPTIC_WAIT_STEP:-0.1}"
 KVER="${RODIN_KVER:-$(uname -r)}"
-MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} ${VENDOR_DLKM_DIR}/lib/modules /lib/modules}"
+MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} /lib/modules ${VENDOR_DLKM_DIR}/lib/modules /lib/modules/rodin-fallback}"
 
 mkdir -p "$(dirname "${LOG}")" 2>/dev/null || true
 

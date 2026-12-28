@@ -196,7 +196,7 @@ object RepackEngine {
                     readTimeout = 20_000
                     instanceFollowRedirects = true
                     if (acceptHeader != null) setRequestProperty("Accept", acceptHeader)
-                    setRequestProperty("User-Agent", "RodinRepacker/1.2")
+                    setRequestProperty("User-Agent", "RodinRepacker/1.3")
                 }
                 val code = conn.responseCode
                 if (code !in 200..299) {
@@ -269,7 +269,7 @@ object RepackEngine {
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "RodinRepacker/1.0")
+            setRequestProperty("User-Agent", "RodinRepacker/1.3")
         }
         val code = conn.responseCode
         if (code !in 200..299) throw IllegalStateException("Download HTTP $code")
@@ -324,13 +324,23 @@ object RepackEngine {
         curImg: File,
         recImg: File,
         hasBackup: Boolean,
+        forceLz4: Boolean = false,
         onStatus: (String) -> Unit,
     ): RepackResult = withContext(Dispatchers.IO) {
-        val outTmp = File(workDir(context), OUTPUT_FILE_NAME)
+        val wd = workDir(context)
+        val outTmp = File(wd, OUTPUT_FILE_NAME)
         outTmp.delete()
+        val kzstd = checkKernelZstd(allowRoot = hasBackup)
 
         onStatus("repack")
-        val pOut = VendorBootPatcher.repack(curImg, recImg, outTmp)
+        val pOut = VendorBootPatcher.repack(
+            curFile = curImg,
+            recFile = recImg,
+            outFile = outTmp,
+            workDir = wd,
+            kernelZstd = kzstd,
+            forceLz4 = forceLz4,
+        )
         if (!outTmp.exists() || outTmp.length() != EXPECTED_SIZE) {
             throw IllegalStateException("Unexpected output size: ${outTmp.length()} bytes")
         }
@@ -342,7 +352,6 @@ object RepackEngine {
         val recCodec = pOut.recoveryCodec
         val lz4Eof = pOut.lz4EofPadded
         val dtbRemoved = pOut.dtbPropsRemoved
-        val kzstd = checkKernelZstd(allowRoot = hasBackup)
 
         val lowReasons = mutableListOf<String>()
         val medReasons = mutableListOf<String>()
@@ -371,6 +380,10 @@ object RepackEngine {
         val fullLog = buildString {
             appendLine("=== VendorBootPatcher (pure Kotlin) ===")
             appendLine(pOut.summaryLine)
+            pOut.cpioStats?.let {
+                appendLine("=== CPIO Protection (v1.3.0) ===")
+                appendLine(it.summary())
+            }
             appendLine("=== post-write inspect ===")
             appendLine(postInspect.rawSummary)
             appendLine("kernel_zstd=$kzstd")
