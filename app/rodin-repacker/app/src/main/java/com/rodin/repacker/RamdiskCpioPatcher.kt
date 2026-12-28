@@ -891,7 +891,7 @@ object RamdiskCpioPatcher {
      *   - Base container = Universal.img (header, cmdline, bootconfig, MTK-wrapped DTB, recovery entry[1])
      *   - Platform entry[0] = Universal.img's proven dual-path fstab.mt6899 (AVB-stripped, with
      *     user's /metadata fs type prepended if different, e.g. ext4 on Infinity X 6.6.165)
-     *     + ONLY lib/modules/** extracted verbatim from the user's ROM/kernel vendor_boot.img.
+     *     + ONLY everything under lib/modules/ extracted verbatim from the user's ROM/kernel vendor_boot.img.
      *   - Zero MIUI recovery conflicts, zero AOSP 17 bionic/linker64 mismatches, zero stale .ko decoys.
      *   - Recovery entry[1] is copied BYTE-FOR-BYTE UNTOUCHED unless unguarded scp/scp_tp_* overlays
      *     must be injected, legacy flat .ko must be isolated, or LZ4 transcoding is requested.
@@ -997,7 +997,7 @@ object RamdiskCpioPatcher {
             var ino = 1L
             var written = 0L
 
-            // 4. Emit clean platform CPIO: dual-path fstab.mt6899 + ONLY user's lib/modules/**
+            // 4. Emit clean platform CPIO: dual-path fstab.mt6899 + ONLY user's everything under lib/modules/
             BufferedOutputStream(FileOutputStream(newPlatOut), 64 * 1024).use { out ->
                 for (d in listOf(
                     "first_stage_ramdisk",
