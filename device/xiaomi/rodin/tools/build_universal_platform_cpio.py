@@ -73,11 +73,12 @@ import vendor_ramdisk as vr  # noqa: E402
 CPIO_MAGIC = b"070701"
 HOS_RELEASE = "6.6.118-android15-8-gb0395fa07b32-4k"
 OSS16_RELEASE = "6.6.89-android15-8-g03fb7c87b0b5-4k"
-# Zero-pad 89 -> 089 so unpatched init_boot first_stage_init (ASCII std::sort)
-# selects the oldest GKI 6.6 KMI fallback instead of 6.6.118, which panics
-# 6.6.89 kernels like Robinhood-v1.3 on zram.ko (cgroup_add_dfl_cftypes).
-# Patched recovery first_stage_init parses %d.%d.%d in decimal (patch=89).
-OSS16_DIR = "6.6.089-android15-8-g03fb7c87b0b5-4k"
+# Do NOT zero-pad 89 -> 089: unpatched stock init_boot first_stage_init uses
+# ASCII std::sort, where "6.6.089" sorts before "6.6.118" and causes 6.6.118
+# ROMs (HyperOS 4.0.2.0 Global, etc.) to load 244 wrong 6.6.89 modules and
+# bootloop on GPU/SurfaceFlinger. Keeping the real "6.6.89" name puts 6.6.118
+# first for normal boot while keeping exact-match 6.6.89 intact.
+OSS16_DIR = OSS16_RELEASE
 AOSP17_RELEASE = "6.6.143-android15-8-ge6c23f621ca6-4k"
 LINEAGE_RELEASE = "6.6.143-android15-8-ge73c6b29af13-4k"
 HALCYON_RELEASE = "6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c"
