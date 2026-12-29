@@ -796,8 +796,8 @@ else
 fi
 if grep -qF 'SIH_ACTIVATE_FILE' "${DEVICE_DIR}/recovery/root/system/bin/load-touch-modules.sh" &&
    grep -qF 'vendor.rodin.haptics.ready 0' "${DEVICE_DIR}/recovery/root/system/bin/load-touch-modules.sh" &&
-   ! grep -q '/usb_otg' "${DEVICE_DIR}/recovery/root/system/etc/twrp.flags"; then
-    pass "haptics loader waits for the SIH activate sysfs node and disabled USB storage no longer probes /usb_otg"
+   grep -qE '^/usb_otg[[:space:]]+auto[[:space:]]+/dev/block/sdd1[[:space:]]+/dev/block/sdd' "${DEVICE_DIR}/recovery/root/system/etc/twrp.flags"; then
+    pass "haptics loader waits for the SIH activate sysfs node and twrp.flags configures /usb_otg on /dev/block/sdd1"
 else
     fail "haptics loader or twrp.flags still has the old-release defect"
 fi
