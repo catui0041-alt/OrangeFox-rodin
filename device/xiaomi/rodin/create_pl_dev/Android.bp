@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+// Creates /dev/block/mapper/preloader_raw_{a,b} from MediaTek UFS boot LUNs
+// so update_engine_sideload can flash ROM/firmware payloads containing preloader_raw.
+cc_binary {
+    name: "create_pl_dev_rodin",
+    stem: "create_pl_dev",
+    recovery: true,
+    srcs: ["create_pl_dev.cpp"],
+    static_libs: [
+        "libdm",
+    ],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+    cflags: [
+        "-Wall",
+    ],
+}

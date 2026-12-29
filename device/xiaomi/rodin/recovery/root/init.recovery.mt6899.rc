@@ -119,9 +119,25 @@ on early-boot
     restart keystore2
     exec_start rodin_crypto_ready_wait
 
+service rodin_create_pl_dev /system/bin/create_pl_dev
+    user root
+    group root
+    seclabel u:r:recovery:s0
+    oneshot
+    disabled
+
 on boot
     mkdir /tmp 0777 root root
     mkdir /cache 0771 system cache
+    exec_start rodin_create_pl_dev
+    symlink /dev/block/mapper/preloader_raw_a /dev/block/mapper/pl_a
+    symlink /dev/block/mapper/preloader_raw_b /dev/block/mapper/pl_b
+    symlink /dev/block/mapper/preloader_raw_a /dev/block/by-name/preloader_raw_a
+    symlink /dev/block/mapper/preloader_raw_b /dev/block/by-name/preloader_raw_b
+    symlink /dev/block/mapper/preloader_raw_a /dev/block/platform/bootdevice/by-name/preloader_raw_a
+    symlink /dev/block/mapper/preloader_raw_b /dev/block/platform/bootdevice/by-name/preloader_raw_b
+    symlink /dev/block/mapper/preloader_raw_a /dev/block/platform/soc/112b0000.ufshci/by-name/preloader_raw_a
+    symlink /dev/block/mapper/preloader_raw_b /dev/block/platform/soc/112b0000.ufshci/by-name/preloader_raw_b
     # Run asynchronously (oneshot, non-`exec_start`): wait briefly, then write
     # a bounded snapshot of crypto/keystore/VINTF/init state for hang triage.
     start rodin_late_diag

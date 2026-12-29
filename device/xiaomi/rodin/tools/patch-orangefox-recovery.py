@@ -1270,6 +1270,334 @@ def patch_weaver_timeout(source_root: Path) -> None:
     path.write_text(text)
 
 
+def patch_fs_mgr_vab_recovery(source_root: Path) -> None:
+    """Fix Virtual A/B snapshot cleanup and unencrypted /data COW loop mapping in recovery."""
+    # fox_16.0 already has DisableAllImages() in image_manager.h, binder.cpp,
+    # image_manager.cpp, and snapshot.cpp.
+    im = source_root / "system/core/fs_mgr/libfiemap/image_manager.cpp"
+    require(im.is_file(), f"missing {im}")
+    im_text = im.read_text(encoding="utf-8")
+
+    defer_marker = "Deferring disabled image cleanup until normal boot"
+    if defer_marker not in im_text:
+        im_text = replace_once(
+            im_text,
+            "bool ImageManager::RemoveDisabledImages() {\n",
+            "bool ImageManager::RemoveDisabledImages() {\n"
+            "#if defined(__ANDROID_RECOVERY__)\n"
+            "    // Disabled /data-backed images are intentionally deferred in recovery.\n"
+            "    // Normal Android boot will remove them when /data is safely available.\n"
+            "    LOG(INFO) << \"Deferring disabled image cleanup until normal boot\";\n"
+            "    return true;\n"
+            "#endif\n",
+            "image_manager.cpp RemoveDisabledImages recovery defer",
+        )
+
+    loop_marker = "rodin: loop-map recovery backing image"
+    if loop_marker not in im_text:
+        im_text = replace_once(
+            im_text,
+            "#endif\n\n"
+            "    if (!MapWithDmLinear(*partition_opener_.get(), name, timeout_ms, path)) {\n"
+            "        return false;\n"
+            "    }",
+            "#endif\n\n"
+            "#if defined(__ANDROID_RECOVERY__)\n"
+            "    // rodin: loop-map recovery backing image when /data is mounted directly on\n"
+            "    // the physical userdata device without dm (prevents dm-linear -EBUSY).\n"
+            "    if (device_info_.is_recovery.has_value() && device_info_.is_recovery.value()) {\n"
+            "        std::string recovery_block_device;\n"
+            "        bool recovery_uses_dm = false;\n"
+            "\n"
+            "        if (FiemapWriter::GetBlockDeviceForFile(\n"
+            "                    image_header, &recovery_block_device, &recovery_uses_dm)) {\n"
+            "            if (!recovery_uses_dm) {\n"
+            "                LOG(INFO) << \"Recovery: mapping backing image \" << name\n"
+            "                          << \" through loop device because \"\n"
+            "                          << recovery_block_device\n"
+            "                          << \" is mounted without a device-mapper layer\";\n"
+            "                if (!MapWithLoopDevice(name, timeout_ms, path)) {\n"
+            "                    LOG(ERROR) << \"Recovery: failed to loop-map backing image \" << name;\n"
+            "                    return false;\n"
+            "                }\n"
+            "                auto prop_name = GetStatusPropertyName(name);\n"
+            "                if (!android::base::SetProperty(prop_name, *path)) {\n"
+            "                    UnmapImageDevice(name, true);\n"
+            "                    return false;\n"
+            "                }\n"
+            "                return true;\n"
+            "            }\n"
+            "        } else {\n"
+            "            LOG(WARNING) << \"Recovery: could not determine backing device for \"\n"
+            "                         << image_header << \"; falling back to dm-linear\";\n"
+            "        }\n"
+            "    }\n"
+            "#endif\n\n"
+            "    if (!MapWithDmLinear(*partition_opener_.get(), name, timeout_ms, path)) {\n"
+            "        return false;\n"
+            "    }",
+            "image_manager.cpp MapImageDevice recovery loop fallback",
+        )
+    require(defer_marker in im_text, "image_manager.cpp missing recovery defer")
+    require(loop_marker in im_text, "image_manager.cpp missing recovery loop fallback")
+    im.write_text(im_text, encoding="utf-8")
+
+    snap = source_root / "system/core/fs_mgr/libsnapshot/snapshot.cpp"
+    require(snap.is_file(), f"missing {snap}")
+    snap_text = snap.read_text(encoding="utf-8")
+    map_marker = "rodin: let recovery MapImageDevice choose loop"
+    if map_marker not in snap_text:
+        snap_text = replace_once(
+            snap_text,
+            "    if (device_->IsRecovery() || device_->IsFirstStageInit()) {",
+            "    // rodin: let recovery MapImageDevice choose loop when /data is on physical userdata.\n"
+            "    if (device_->IsFirstStageInit()) {",
+            "snapshot.cpp MapCowImage recovery loop path",
+        )
+    require(map_marker in snap_text, "snapshot.cpp missing MapCowImage marker")
+    snap.write_text(snap_text, encoding="utf-8")
+
+
+def patch_ab_ota_super_unmap(source_root: Path) -> None:
+    """Unmap super partitions before A/B OTA and surface update_engine_sideload stderr."""
+    # 1. partitions.hpp: declare non-destructive Unmap_Super_Devices_For_Ota().
+    hpp = source_root / "bootable/recovery/partitions.hpp"
+    require(hpp.is_file(), f"missing {hpp}")
+    hpp_text = hpp.read_text(encoding="utf-8")
+    if "Unmap_Super_Devices_For_Ota()" not in hpp_text:
+        hpp_text = replace_once(
+            hpp_text,
+            "\tbool Unmap_Super_Devices();",
+            "\tbool Unmap_Super_Devices_For_Ota();\n\tbool Unmap_Super_Devices();",
+            "partitions.hpp Unmap_Super_Devices_For_Ota declaration",
+        )
+        hpp.write_text(hpp_text, encoding="utf-8")
+    require("Unmap_Super_Devices_For_Ota()" in hpp_text, "partitions.hpp missing Unmap_Super_Devices_For_Ota")
+
+    # 2. partitionmanager.cpp: unmount & destroy dynamic DM nodes for both slots without deleting TWPartition*.
+    pm = source_root / "bootable/recovery/partitionmanager.cpp"
+    require(pm.is_file(), f"missing {pm}")
+    pm_text = pm.read_text(encoding="utf-8")
+    pm_marker = "bool TWPartitionManager::Unmap_Super_Devices_For_Ota()"
+    if pm_marker not in pm_text:
+        helper = (
+            "bool TWPartitionManager::Unmap_Super_Devices_For_Ota() {\n"
+            "#ifndef TW_EXCLUDE_APEX\n"
+            "\ttwrpApex apex;\n"
+            "\tapex.Unmount();\n"
+            "#endif\n"
+            "\tUnMount_By_Path(Get_Android_Root_Path(), false);\n"
+            "\tUnMount_By_Path(\"/vendor\", false);\n"
+            "\tconst std::string active_suffix = Get_Active_Slot_Suffix();\n"
+            "\tconst std::string inactive_suffix = (active_suffix == \"_a\") ? \"_b\" : ((active_suffix == \"_b\") ? \"_a\" : \"\");\n"
+            "\tfor (auto iter = Partitions.begin(); iter != Partitions.end(); ++iter) {\n"
+            "\t\tif (!(*iter)->Is_Super) continue;\n"
+            "\t\t(*iter)->UnMount(false);\n"
+            "\t\tconst std::string bare = Get_Bare_Partition_Name((*iter)->Get_Mount_Point());\n"
+            "\t\tconst std::string suffixes[3] = { active_suffix, inactive_suffix, \"\" };\n"
+            "\t\tfor (int i = 0; i < 3; ++i) {\n"
+            "\t\t\tif (i > 0 && suffixes[i].empty()) continue;\n"
+            "\t\t\tif (i == 2 && !active_suffix.empty()) continue;\n"
+            "\t\t\tconst std::string name = bare + suffixes[i];\n"
+            "\t\t\tconst std::string dev = \"/dev/block/mapper/\" + name;\n"
+            "\t\t\tstruct stat st;\n"
+            "\t\t\tif (lstat(dev.c_str(), &st) == 0) {\n"
+            "\t\t\t\tLOGINFO(\"rodin: unmapping super partition for OTA: %s\\n\", name.c_str());\n"
+            "\t\t\t\tDestroyLogicalPartition(name);\n"
+            "\t\t\t}\n"
+            "\t\t\tconst std::string cow = name + \"-cow\";\n"
+            "\t\t\tconst std::string cow_dev = \"/dev/block/mapper/\" + cow;\n"
+            "\t\t\tif (lstat(cow_dev.c_str(), &st) == 0) {\n"
+            "\t\t\t\tLOGINFO(\"rodin: unmapping cow partition for OTA: %s\\n\", cow.c_str());\n"
+            "\t\t\t\tDestroyLogicalPartition(cow);\n"
+            "\t\t\t}\n"
+            "\t\t}\n"
+            "\t}\n"
+            "\treturn true;\n"
+            "}\n\n"
+        )
+        pm_text = replace_once(
+            pm_text,
+            "bool TWPartitionManager::Unmap_Super_Devices() {",
+            helper + "bool TWPartitionManager::Unmap_Super_Devices() {",
+            "partitionmanager.cpp Unmap_Super_Devices_For_Ota definition",
+        )
+    pl_guard_old = 'if (strcmp(partition.c_str(),"userdata") != 0){'
+    pl_guard_new = 'if (strcmp(partition.c_str(),"userdata") != 0 && strncmp(partition.c_str(),"preloader_raw",13) != 0 && strncmp(partition.c_str(),"pl_",3) != 0){'
+    if pl_guard_old in pm_text:
+        pm_text = replace_once(
+            pm_text,
+            pl_guard_old,
+            pl_guard_new,
+            "partitionmanager.cpp preserve preloader_raw in Unmap_Super_Devices",
+        )
+    pm.write_text(pm_text, encoding="utf-8")
+    require(pm_marker in pm_text, "partitionmanager.cpp missing Unmap_Super_Devices_For_Ota")
+
+    # 3. twrpinstall/twinstall.cpp: unmap super instead of mounting /system_root + /vendor, and capture stderr.
+    ti = source_root / "bootable/recovery/twrpinstall/twinstall.cpp"
+    require(ti.is_file(), f"missing {ti}")
+    ti_text = ti.read_text(encoding="utf-8")
+    if "#include <fstream>" not in ti_text:
+        ti_text = replace_once(
+            ti_text,
+            "#include <unistd.h>",
+            "#include <unistd.h>\n#include <fstream>",
+            "twinstall.cpp add fstream include",
+        )
+
+    ab_marker = "rodin: unmap super before A/B OTA"
+    if ab_marker not in ti_text:
+        old_ab_pre = (
+            "\t\t\t// We need this so backuptool can do its magic\n"
+            "\t\t\tbool system_mount_state = PartitionManager.Is_Mounted_By_Path(PartitionManager.Get_Android_Root_Path());\n"
+            "\t\t\tbool vendor_mount_state = PartitionManager.Is_Mounted_By_Path(\"/vendor\");\n"
+            "\t\t\tPartitionManager.Mount_By_Path(PartitionManager.Get_Android_Root_Path(), false);\n"
+            "\t\t\tPartitionManager.Mount_By_Path(\"/vendor\", false);\n"
+        )
+        new_ab_pre = (
+            "\t\t\t// rodin: unmap super before A/B OTA so update_engine_sideload has exclusive super access\n"
+            "\t\t\t// and recovery /vendor (VINTF/HALs) is never shadowed by the ROM's vendor_a.\n"
+            "\t\t\tPartitionManager.Unmap_Super_Devices_For_Ota();\n"
+            "\t\t\tPartitionManager.Unlock_Block_Partitions();\n"
+        )
+        ti_text = replace_once(ti_text, old_ab_pre, new_ab_pre, "twinstall.cpp AB_OTA pre-flash unmap")
+        old_ab_post = (
+            "\t\t\tif (!vendor_mount_state)\n"
+            "\t\t\t\tPartitionManager.UnMount_By_Path(\"/vendor\", false);\n"
+            "\t\t\tif (!system_mount_state)\n"
+            "\t\t\t\tPartitionManager.UnMount_By_Path(PartitionManager.Get_Android_Root_Path(), false);\n"
+        )
+        ti_text = replace_once(ti_text, old_ab_post, "", "twinstall.cpp AB_OTA remove post-flash unmount")
+
+    err_marker = "rodin: capture update_engine_sideload stderr"
+    if err_marker not in ti_text:
+        old_fork = "\tpid_t pid = fork();\n\tif (pid == 0) {\n\t\tclose(pipe_fd[0]);\n\t\texecve(chr_args[0], const_cast<char**>(chr_args), environ);\n"
+        new_fork = (
+            "\t// rodin: capture update_engine_sideload stderr\n"
+            "\tif (ztype == AB_OTA_ZIP_TYPE)\n"
+            "\t\tunlink(\"/tmp/update_engine_sideload.err\");\n"
+            "\tpid_t pid = fork();\n"
+            "\tif (pid == 0) {\n"
+            "\t\tclose(pipe_fd[0]);\n"
+            "\t\tif (ztype == AB_OTA_ZIP_TYPE) {\n"
+            "\t\t\tint err_fd = open(\"/tmp/update_engine_sideload.err\", O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);\n"
+            "\t\t\tif (err_fd >= 0) {\n"
+            "\t\t\t\tdup2(err_fd, STDERR_FILENO);\n"
+            "\t\t\t\tclose(err_fd);\n"
+            "\t\t\t}\n"
+            "\t\t}\n"
+            "\t\texecve(chr_args[0], const_cast<char**>(chr_args), environ);\n"
+        )
+        ti_text = replace_once(ti_text, old_fork, new_fork, "twinstall.cpp fork stderr capture")
+        old_wait = "\tint waitrc = TWFunc::Wait_For_Child(pid, &status, \"Updater\");\n"
+        new_wait = (
+            "\tint waitrc = TWFunc::Wait_For_Child(pid, &status, \"Updater\");\n"
+            "\tif (ztype == AB_OTA_ZIP_TYPE) {\n"
+            "\t\tstd::ifstream ue_err(\"/tmp/update_engine_sideload.err\");\n"
+            "\t\tstd::vector<std::string> ue_highlights;\n"
+            "\t\tstd::string ue_line;\n"
+            "\t\twhile (std::getline(ue_err, ue_line)) {\n"
+            "\t\t\tprintf(\"%s\\n\", ue_line.c_str());\n"
+            "\t\t\tif (ue_line.find(\"ERROR\") != std::string::npos ||\n"
+            "\t\t\t    ue_line.find(\"Unable to open\") != std::string::npos ||\n"
+            "\t\t\t    ue_line.find(\"does not exist\") != std::string::npos ||\n"
+            "\t\t\t    ue_line.find(\"Failed\") != std::string::npos ||\n"
+            "\t\t\t    ue_line.find(\"Cannot\") != std::string::npos ||\n"
+            "\t\t\t    ue_line.find(\"Error\") != std::string::npos) {\n"
+            "\t\t\t\tue_highlights.push_back(ue_line);\n"
+            "\t\t\t\tif (ue_highlights.size() > 6)\n"
+            "\t\t\t\t\tue_highlights.erase(ue_highlights.begin());\n"
+            "\t\t\t}\n"
+            "\t\t}\n"
+            "\t\tif (waitrc != 0) {\n"
+            "\t\t\tfor (const auto& l : ue_highlights)\n"
+            "\t\t\t\tgui_print(\"UE: %s\\n\", l.c_str());\n"
+            "\t\t}\n"
+            "\t}\n"
+        )
+        ti_text = replace_once(ti_text, old_wait, new_wait, "twinstall.cpp print update_engine stderr")
+    require(ab_marker in ti_text, "twinstall.cpp missing AB_OTA unmap marker")
+    require(err_marker in ti_text, "twinstall.cpp missing stderr capture marker")
+
+    # 4. twinstall.cpp: use file-backed package reader for /sideload FUSE ZIPs.
+    sideload_marker = "rodin: file-backed package for /sideload"
+    if sideload_marker not in ti_text:
+        ti_text = replace_once(
+            ti_text,
+            "\tauto package = Package::CreateMemoryPackage(path);",
+            "\t// rodin: file-backed package for /sideload FUSE (never mmap 4-6GB ADB sideload ZIPs)\n"
+            "\tstd::unique_ptr<Package> package;\n"
+            "\tif (path != nullptr && strncmp(path, \"/sideload\", 9) == 0) {\n"
+            "\t\tLOGINFO(\"ADB sideload: using file-backed package reader.\\n\");\n"
+            "\t\tpackage = Package::CreateFilePackage(path, [](float progress) { DataManager::SetProgress(progress); });\n"
+            "\t} else {\n"
+            "\t\tpackage = Package::CreateMemoryPackage(path);\n"
+            "\t}",
+            "twinstall.cpp /sideload CreateFilePackage",
+        )
+
+    # 5. twinstall.cpp: prepare Virtual A/B workspace before update_engine_sideload.
+    vab_marker = "rodin: prepare Virtual A/B workspace"
+    if vab_marker not in ti_text:
+        ti_text = replace_once(
+            ti_text,
+            "\t\tret_val = abupdate_binary_command(path, 0, pipe_fd[1], &args);",
+            "\t\t// rodin: prepare Virtual A/B workspace (/metadata/ota/snapshots, /metadata/gsi/ota, /data/gsi/ota)\n"
+            "\t\t{\n"
+            "\t\t\tstd::string vab_out;\n"
+            "\t\t\tif (!PartitionManager.Is_Mounted_By_Path(\"/metadata\")) {\n"
+            "\t\t\t\tPartitionManager.Mount_By_Path(\"/metadata\", true);\n"
+            "\t\t\t}\n"
+            "\t\t\tif (PartitionManager.Is_Mounted_By_Path(\"/metadata\")) {\n"
+            "\t\t\t\tTWFunc::Exec_Cmd(\n"
+            "\t\t\t\t\t\"mkdir -p /metadata/ota/snapshots /metadata/gsi/ota \"\n"
+            "\t\t\t\t\t\"&& chown 0:1000 /metadata/ota /metadata/ota/snapshots /metadata/gsi /metadata/gsi/ota \"\n"
+            "\t\t\t\t\t\"&& chmod 0750 /metadata/ota /metadata/ota/snapshots \"\n"
+            "\t\t\t\t\t\"&& chmod 0771 /metadata/gsi /metadata/gsi/ota\",\n"
+            "\t\t\t\t\tvab_out);\n"
+            "\t\t\t\tTWFunc::Exec_Cmd(\"restorecon -RF /metadata/ota /metadata/gsi 2>/dev/null || true\", vab_out);\n"
+            "\t\t\t} else {\n"
+            "\t\t\t\tLOGERR(\"A/B OTA: unable to mount /metadata before update_engine_sideload.\\n\");\n"
+            "\t\t\t}\n"
+            "\t\t\tif (!PartitionManager.Is_Mounted_By_Path(\"/data\")) {\n"
+            "\t\t\t\tPartitionManager.Mount_By_Path(\"/data\", false);\n"
+            "\t\t\t}\n"
+            "\t\t\tif (PartitionManager.Is_Mounted_By_Path(\"/data\")) {\n"
+            "\t\t\t\tTWFunc::Exec_Cmd(\n"
+            "\t\t\t\t\t\"mkdir -p /data/gsi/ota \"\n"
+            "\t\t\t\t\t\"&& chown 0:0 /data/gsi /data/gsi/ota \"\n"
+            "\t\t\t\t\t\"&& chmod 0700 /data/gsi /data/gsi/ota\",\n"
+            "\t\t\t\t\tvab_out);\n"
+            "\t\t\t\tTWFunc::Exec_Cmd(\"restorecon -RF /data/gsi 2>/dev/null || true\", vab_out);\n"
+            "\t\t\t}\n"
+            "\t\t\tsync();\n"
+            "\t\t}\n"
+            "\t\tret_val = abupdate_binary_command(path, 0, pipe_fd[1], &args);",
+            "twinstall.cpp Virtual A/B workspace preparation",
+        )
+    require(sideload_marker in ti_text, "twinstall.cpp missing /sideload file package marker")
+    require(vab_marker in ti_text, "twinstall.cpp missing VAB workspace marker")
+    ti.write_text(ti_text, encoding="utf-8")
+
+    # 6. twrpinstall/package.cpp: avoid double-close of fd_ in FilePackage.
+    pkg = source_root / "bootable/recovery/twrpinstall/package.cpp"
+    require(pkg.is_file(), f"missing {pkg}")
+    pkg_text = pkg.read_text(encoding="utf-8")
+    if "OpenArchiveFd(fd_.get(), path_.c_str(), &zip_handle_, false)" not in pkg_text:
+        pkg_text = replace_once(
+            pkg_text,
+            "OpenArchiveFd(fd_.get(), path_.c_str(), &zip_handle_);",
+            "OpenArchiveFd(fd_.get(), path_.c_str(), &zip_handle_, false);",
+            "package.cpp OpenArchiveFd close_fd=false",
+        )
+        pkg.write_text(pkg_text, encoding="utf-8")
+    require(
+        "OpenArchiveFd(fd_.get(), path_.c_str(), &zip_handle_, false)" in pkg_text,
+        "package.cpp missing OpenArchiveFd close_fd=false",
+    )
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: patch-orangefox-recovery.py <OrangeFox source root>", file=sys.stderr)
@@ -1285,6 +1613,8 @@ def main() -> int:
         patch_twrp_functions(root)
         patch_usb_mtp_adb_fallback(root)
         patch_weaver_timeout(root)
+        patch_fs_mgr_vab_recovery(root)
+        patch_ab_ota_super_unmap(root)
         patch_safety_ui(root)
         install_branding(root)
         install_arabic_language(root)

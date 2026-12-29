@@ -40,6 +40,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # dynamic-partition, virtual-A/B recovery.
 PRODUCT_PACKAGES += \
     bootctl \
+    create_pl_dev_rodin \
     fastbootd \
     fsck.erofs \
     fsck.f2fs \
