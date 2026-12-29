@@ -32,3 +32,6 @@
 /system_ext_image   emmc   /dev/block/mapper/system_ext     flags=display="System_EXT Image";slotselect;backup=1;flashimg=1
 /product_image      emmc   /dev/block/mapper/product        flags=display="Product Image";slotselect;backup=1;flashimg=1
 /odm_image          emmc   /dev/block/mapper/odm            flags=display="ODM Image";slotselect;backup=1;flashimg=1
+
+# Removable USB-OTG storage (UFS occupies sda/sdb/sdc on rodin, so USB drives start at sdd).
+/usb_otg            auto   /dev/block/sdd1 /dev/block/sdd   flags=display="USB-OTG";storage;wipeingui;removable

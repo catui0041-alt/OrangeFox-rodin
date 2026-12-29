@@ -123,11 +123,59 @@ module_vermagic() {
     printf '%s' "${_mod_vm_line#vermagic=}"
 }
 
+_RODIN_KERNEL_ACCEPTS_GKI=""
+
+kernel_accepts_gki_modules() {
+    if [ -n "${_RODIN_KERNEL_ACCEPTS_GKI}" ]; then
+        [ "${_RODIN_KERNEL_ACCEPTS_GKI}" = "1" ]
+        return $?
+    fi
+    _RODIN_KERNEL_ACCEPTS_GKI=0
+    [ -r "${PROC_MODULES}" ] || return 1
+    _gki_rv="${KVER%%-*}"
+    _gki_rm="${_gki_rv%.*}"
+    _gki_rp="${_gki_rv##*.}"
+    case "${_gki_rp}" in ''|*[!0-9]*) return 1 ;; esac
+    _lm_count=0
+    while read -r _lm_name _lm_rest; do
+        [ -n "${_lm_name}" ] || continue
+        _lm_count=$((_lm_count + 1))
+        [ "${_lm_count}" -le 40 ] || break
+        _lm_dash="$(printf '%s' "${_lm_name}" | tr '_' '-')"
+        for _lm_dir in ${MODULE_DIRS}; do
+            for _lm_base in "${_lm_name}" "${_lm_dash}"; do
+                _lm_ko="${_lm_dir}/${_lm_base}.ko"
+                [ -f "${_lm_ko}" ] || continue
+                _lm_vm="$(module_vermagic "${_lm_ko}")"
+                [ -n "${_lm_vm}" ] || continue
+                [ "${_lm_vm}" != "${KVER}" ] || continue
+                case "${_lm_vm}" in *-android15-8-*) ;; *) continue ;; esac
+                _lm_mv="${_lm_vm%%-*}"
+                _lm_mm="${_lm_mv%.*}"
+                _lm_mp="${_lm_mv##*.}"
+                [ "${_lm_mm}" = "${_gki_rm}" ] || continue
+                case "${_lm_mp}" in ''|*[!0-9]*) continue ;; esac
+                if [ "${_lm_mp}" -le "${_gki_rp}" ]; then
+                    _RODIN_KERNEL_ACCEPTS_GKI=1
+                    log "detected permissive/GKI-compat custom kernel (${KVER}) via loaded module ${_lm_name} (${_lm_vm})"
+                    return 0
+                fi
+            done
+        done
+    done < "${PROC_MODULES}"
+    return 1
+}
+
 is_gki_kmi_compatible() {
     _gki_mod="$1"
     _gki_run="$2"
     case "${_gki_mod}" in *-android15-8-*) ;; *) return 1 ;; esac
-    case "${_gki_run}" in *-android15-8-*) ;; *) return 1 ;; esac
+    case "${_gki_run}" in
+        *-android15-8-*) ;;
+        *)
+            kernel_accepts_gki_modules || return 1
+            ;;
+    esac
     _gki_mv="${_gki_mod%%-*}"
     _gki_rv="${_gki_run%%-*}"
     _gki_mm="${_gki_mv%.*}"

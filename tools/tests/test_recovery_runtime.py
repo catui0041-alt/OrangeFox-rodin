@@ -420,6 +420,64 @@ class SafetyTests(unittest.TestCase):
             self.assertNotIn(dir_old / "goodix_core_rodin.ko", calls2)
             self.assertIn("skip goodix_core_rodin: vermagic", log.read_text())
 
+    def test_module_loader_allows_gki_fallback_on_permissive_custom_kernel(self):
+        loader = TOOLS.parent / "recovery/root/system/bin/load-touch-modules.sh"
+        gki_ver = "6.6.89-android15-8-g03fb7c87b0b5-4k"
+        evonix_kver = "6.6.144-EVONIX-HOS-V4.6.1"
+        import shutil
+        sh_bin = shutil.which("sh") or "/bin/sh"
+        with tempfile.TemporaryDirectory() as work:
+            work_path = Path(work)
+            mod_dir = work_path / "mods"
+            mod_dir.mkdir()
+            gki_payload = b"gki-ko\0vermagic=" + gki_ver.encode() + b" SMP preempt mod_unload\n"
+            for mod in (
+                "bootprof",
+                "scp",
+                "xiaomi_touch_rodin",
+                "goodix_core_rodin",
+                "focaltech_touch_rodin",
+                "nxp_i2c",
+                "p73",
+            ):
+                (mod_dir / f"{mod}.ko").write_bytes(gki_payload)
+            proc_mods = work_path / "proc_modules"
+            proc_mods.write_text("bootprof 16384 0 - Live 0x0\n")
+            recorded = work_path / "insmod.calls"
+            fake_insmod = work_path / "fake_insmod.sh"
+            fake_insmod.write_text(f"#!{sh_bin}\necho \"$1\" >> \"{recorded}\"\n")
+            fake_insmod.chmod(0o755)
+            fake_setprop = work_path / "fake_setprop.sh"
+            fake_setprop.write_text(f"#!{sh_bin}\ntrue\n")
+            fake_setprop.chmod(0o755)
+            log = work_path / "diag.log"
+            env = {
+                **os.environ,
+                "RODIN_MODULE_LOG": str(log),
+                "RODIN_PROC_MODULES": str(proc_mods),
+                "RODIN_MODULE_DIRS": str(mod_dir),
+                "RODIN_INSMOD": str(fake_insmod),
+                "RODIN_SETPROP": str(fake_setprop),
+                "RODIN_KVER": evonix_kver,
+            }
+            res = subprocess.run(["sh", str(loader), "load"], capture_output=True, text=True, env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            calls = [Path(line).name for line in recorded.read_text().splitlines()]
+            self.assertEqual(
+                calls,
+                [
+                    "scp.ko",
+                    "xiaomi_touch_rodin.ko",
+                    "goodix_core_rodin.ko",
+                    "focaltech_touch_rodin.ko",
+                    "nxp_i2c.ko",
+                    "p73.ko",
+                ],
+            )
+            log_text = log.read_text()
+            self.assertIn("detected permissive/GKI-compat custom kernel", log_text)
+            self.assertIn("compat xiaomi_touch_rodin:", log_text)
+
     def test_mitee_rc_mounts_persist_ro_and_stages_services_after_tee_supplicant(self):
         mitee = (TOOLS.parent / "recovery/root/init.recovery.mitee.rc").read_text()
         mt_rc = (TOOLS.parent / "recovery/root/init.recovery.mt6899.rc").read_text()
