@@ -8,6 +8,7 @@ cc_binary {
     srcs: ["create_pl_dev.cpp"],
     static_libs: [
         "libdm",
+        "libext2_uuid",
     ],
     shared_libs: [
         "libbase",
