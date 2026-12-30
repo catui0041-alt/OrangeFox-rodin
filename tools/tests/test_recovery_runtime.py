@@ -508,7 +508,7 @@ class SafetyTests(unittest.TestCase):
             "chmod 0666 /dev/xiaomi-touch",
             "start rodin_touchfeature",
             "exec_start rodin_touch_wait",
-            "exec_start rodin_haptics_loader",
+            "start rodin_haptics_loader",
             "exec_start rodin_keymint_wait",
             "restart keystore2",
             "exec_start rodin_crypto_ready_wait",
