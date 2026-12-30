@@ -29,6 +29,7 @@ LOG="${RODIN_MODULE_LOG:-/tmp/rodin-recovery-diag.log}"
 PROC_MODULES="${RODIN_PROC_MODULES:-/proc/modules}"
 SYS_INPUT="${RODIN_SYS_INPUT:-/sys/class/input}"
 INSMOD_BIN="${RODIN_INSMOD:-insmod}"
+RMMOD_BIN="${RODIN_RMMOD:-rmmod}"
 SETPROP_BIN="${RODIN_SETPROP:-setprop}"
 GETPROP_BIN="${RODIN_GETPROP:-getprop}"
 LOGCAT_BIN="${RODIN_LOGCAT:-logcat}"
@@ -357,6 +358,22 @@ case "${MODE}" in
         # controllers (Goodix & FocalTech). The absent panel's driver exits
         # harmlessly while the active one binds.
         load_module xiaomi_touch_rodin || true
+        # Legacy recovery THP touch driver (gt9966_rec.ko -> module name "gt9966")
+        # carried in some custom-kernel vendor_boot images (e.g. Yuki 6.6.144)
+        # registers "goodix_ts" during first-stage init without its config bin,
+        # blocking goodix_core_rodin with "Driver 'goodix_ts' is already registered".
+        # Replace it ONLY when a compatible goodix_core_rodin.ko is available.
+        if (is_loaded gt9966 || is_loaded gt9966_rec) && [ -n "$(find_module_file goodix_core_rodin || true)" ]; then
+            for _legacy_gt in gt9966 gt9966_rec; do
+                if is_loaded "${_legacy_gt}"; then
+                    if "${RMMOD_BIN}" "${_legacy_gt}" >> "${LOG}" 2>&1; then
+                        log "unloaded legacy ${_legacy_gt} so goodix_core_rodin can bind"
+                    else
+                        log "warn: failed to unload legacy ${_legacy_gt}"
+                    fi
+                fi
+            done
+        fi
         load_module goodix_core_rodin || true
         load_module focaltech_touch_rodin || true
 
