@@ -107,14 +107,31 @@ log_node_snapshot() {
 }
 
 norm_name() {
-    printf '%s' "$1" | tr '-' '_'
+    _nn="$1"
+    case "${_nn}" in
+        *-*)
+            while [ "${_nn}" != "${_nn#*-}" ]; do
+                _nn="${_nn%%-*}_${_nn#*-}"
+            done
+            ;;
+    esac
+    printf '%s' "${_nn}"
 }
 
 is_loaded() {
     want="$(norm_name "$1")"
     [ -r "${PROC_MODULES}" ] || return 1
-    while read -r mod _rest; do
-        [ "$(norm_name "${mod}")" = "${want}" ] && return 0
+    while read -r _il_mod _il_rest; do
+        [ "${_il_mod}" = "${want}" ] && return 0
+        case "${_il_mod}" in
+            *-*)
+                _il_n="${_il_mod}"
+                while [ "${_il_n}" != "${_il_n#*-}" ]; do
+                    _il_n="${_il_n%%-*}_${_il_n#*-}"
+                done
+                [ "${_il_n}" = "${want}" ] && return 0
+                ;;
+        esac
     done < "${PROC_MODULES}"
     return 1
 }
@@ -142,7 +159,10 @@ kernel_accepts_gki_modules() {
         [ -n "${_lm_name}" ] || continue
         _lm_count=$((_lm_count + 1))
         [ "${_lm_count}" -le 40 ] || break
-        _lm_dash="$(printf '%s' "${_lm_name}" | tr '_' '-')"
+        _lm_dash="${_lm_name}"
+        while [ "${_lm_dash}" != "${_lm_dash#*_}" ]; do
+            _lm_dash="${_lm_dash%%_*}-${_lm_dash#*_}"
+        done
         for _lm_dir in ${MODULE_DIRS}; do
             for _lm_base in "${_lm_name}" "${_lm_dash}"; do
                 _lm_ko="${_lm_dir}/${_lm_base}.ko"
@@ -191,7 +211,9 @@ is_gki_kmi_compatible() {
 
 find_module_file() {
     base="$1"
-    # Pass 1: prefer exact vermagic == uname -r across all search dirs.
+    _compat_ko=""
+    _compat_vm=""
+    # Single pass: return exact vermagic match immediately; remember first GKI KMI fallback.
     for dir in ${MODULE_DIRS}; do
         _mod_candidate="${dir}/${base}.ko"
         [ -f "${_mod_candidate}" ] || continue
@@ -200,21 +222,20 @@ find_module_file() {
             printf '%s\n' "${_mod_candidate}"
             return 0
         fi
-        if ! is_gki_kmi_compatible "${_mod_vermagic}" "${KVER}"; then
+        if is_gki_kmi_compatible "${_mod_vermagic}" "${KVER}"; then
+            if [ -z "${_compat_ko}" ]; then
+                _compat_ko="${_mod_candidate}"
+                _compat_vm="${_mod_vermagic}"
+            fi
+        else
             log "skip ${base}: vermagic '${_mod_vermagic:-missing}' != kernel '${KVER}' (${_mod_candidate})"
         fi
     done
-    # Pass 2: allow older Android 15 GKI KMI (-android15-8-) fallback.
-    for dir in ${MODULE_DIRS}; do
-        _mod_candidate="${dir}/${base}.ko"
-        [ -f "${_mod_candidate}" ] || continue
-        _mod_vermagic="$(module_vermagic "${_mod_candidate}")"
-        if is_gki_kmi_compatible "${_mod_vermagic}" "${KVER}"; then
-            log "compat ${base}: vermagic '${_mod_vermagic}' -> kernel '${KVER}' (${_mod_candidate})"
-            printf '%s\n' "${_mod_candidate}"
-            return 0
-        fi
-    done
+    if [ -n "${_compat_ko}" ]; then
+        log "compat ${base}: vermagic '${_compat_vm}' -> kernel '${KVER}' (${_compat_ko})"
+        printf '%s\n' "${_compat_ko}"
+        return 0
+    fi
     return 1
 }
 

@@ -110,7 +110,7 @@ on early-boot
     chmod 0666 /dev/xiaomi-touch
     start rodin_touchfeature
     exec_start rodin_touch_wait
-    exec_start rodin_haptics_loader
+    start rodin_haptics_loader
 
     # 4. Confirm KeyMint/Gatekeeper are stable, restart keystore2 so its
     #    single-attempt KeyMint lookup sees the live service, and wait (bounded)
