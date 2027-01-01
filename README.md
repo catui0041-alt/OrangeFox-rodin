@@ -1,122 +1,95 @@
-# OrangeFox Recovery for POCO X7 Pro / Redmi Turbo 4 (`rodin`)
+# OrangeFox Recovery Project (R12.0) for `rodin`
 
-Unofficial OrangeFox R12.0 (`fox_16.0`) recovery device tree for Xiaomi POCO X7 Pro / Redmi Turbo 4 (MediaTek MT6899).
+Official OrangeFox R12.0 (`fox_16.0`) builds, flashing guide, and the **Rodin Repacker** app for **Xiaomi POCO X7 Pro / Redmi Turbo 4 (`rodin`, MediaTek MT6899)**.
 
-## Device Specifications
+---
 
-| Component | Specification |
+## Downloads
+
+[**Releases → Latest**](https://github.com/nader295/OrangeFox-rodin/releases/latest)
+
+| File | Use |
 | :--- | :--- |
-| SoC | MediaTek Dimensity 8400-Ultra (`mt6899`) |
-| Architecture | ARM64 (`arm64-v8a`) |
-| Display | 1220 x 2712 |
-| Recovery partition | Ramdisk inside `vendor_boot` (A/B, dynamic partitions, header v4) |
-| Encryption | FBE v2 + metadata encryption (KeyMint 3.0 / MiTEE / NXP Weaver) |
-| Touch drivers | Goodix + FocalTech |
-| Haptics | `si_haptic.ko` |
+| `OrangeFox-rodin-Universal-AVB-DISABLED.img` | Direct flash (AVB disabled — most unlocked devices). |
+| `OrangeFox-rodin-Universal-AVB-ENABLED.img` | Direct flash (only if AVB verification stays enabled). |
+| `Rodin-Repacker.apk` | Companion app (8 languages, English default) to inject your ROM/kernel modules into the Universal base. |
+| `RODIN-ORANGEFOX-SHA256SUMS.txt` | SHA-256 checksums. |
 
-## Supported ROMs & Kernels
+---
 
-The universal `vendor_boot` image bundles **1,171 kernel modules** across the following baselines, with automatic GKI KMI patch-level fallback for compatible Android 15 GKI 6.6 (`-android15-8-`) kernels:
+## Which Method?
 
-| ROM / Source | Android | Kernel Release (`uname -r`) | Modules |
-| :--- | :--- | :--- | :---: |
-| **HyperOS 3 / 4** (Global & CN) | 15 / 16 | `6.6.89-android15-8-g8e4be6b47e40-ab14134548-4k` / `6.6.118-android15-8-gb0395fa07b32-4k` | 247 |
-| **AOSP 16** (Lunaris 3.14) | 16 | `6.6.118-android15-8-gb0395fa07b32-4k` | 247 |
-| **rexprjkt OSS 16.2** | 16 | `6.6.89-android15-8-g03fb7c87b0b5-4k` | 248 |
-| **AOSP 17** (PixelOS 17.0) | 17 | `6.6.143-android15-8-ge6c23f621ca6-4k` | 226 |
-| **rexprjkt OSS 17.0** | 17 | `6.6.143-android15-8-ge6c23f621ca6-4k` | 225 |
-| **LineageOS 24.0** (unofficial) | 17 | `6.6.143-android15-8-ge73c6b29af13-4k` | 225 |
-| **Halcyon** (`halcyon_rodin`) | 17 | `6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c` | 225 |
+| Situation | Use |
+| :--- | :--- |
+| Your ROM/kernel is in the supported list below | **Direct `.img` flash** |
+| Different custom ROM or custom kernel (bootloop / no touch / decrypt issue) | **`Rodin-Repacker.apk`** |
 
-> The OSS 16.2 module directory is stored as `6.6.089-...` so unpatched `init_boot` picks it before `6.6.118` during normal Android boot on `6.6.89` kernels.
+---
 
-## Deliverables
-
-Builds produce:
-
-- `OrangeFox-rodin-Universal-AVB-ENABLED.img` — universal `vendor_boot` image with unsigned AVB hash footer.
-- `OrangeFox-rodin-Universal-AVB-DISABLED.img` — universal `vendor_boot` image with AVB fstab flags stripped.
-- `rodin-repack.sh` + `rodin_vbpatch` — standalone Termux / MT Manager repacker that preserves your current ROM/kernel platform modules, DTB, bootconfig, and cmdline, and outputs `/sdcard/Download/OrangeFox-rodin-repacked_<slot>.img` for Fastboot flashing.
-
-Checksums for both the latest release images and all prebuilt baselines are listed in [`SHA256S.txt`](SHA256S.txt).
-
-## Flashing
-
-Make sure your bootloader is unlocked and keep a backup of your stock `vendor_boot.img` before flashing.
-
-### Method 1 — Fastboot (Direct)
+## Method 1: Direct `.img` Flash
 
 ```bash
 fastboot flash vendor_boot OrangeFox-rodin-Universal-AVB-DISABLED.img
-```
-
-```bash
 fastboot reboot recovery
 ```
 
-### Method 2 — Custom Repack via `rodin-repack.sh` (Termux / MT Manager) + Fastboot
+> No slot suffix needed — Fastboot automatically flashes the active slot. Keeping a copy of your ROM's stock `vendor_boot.img` is always recommended.
 
-> **Why Fastboot is still required:** On `rodin` (MT6899), the bootloader enables UFS hardware write protection on `vendor_boot` (`Sense Key 0x7 / ASC 0x27`) while Android is booted, so no root app can overwrite `vendor_boot` directly from inside booted Android.
+---
 
-1. Place `rodin-repack.sh`, `rodin_vbpatch`, and `OrangeFox-rodin-Universal-AVB-DISABLED.img` in `/sdcard/Download/`.
+## Method 2: `Rodin-Repacker.apk` (Step-by-Step)
 
-2. Run in **Termux** or **MT Manager**:
-
+1. **Install & open** `Rodin-Repacker.apk` on your phone (English is default; 8 languages available).
+2. **Choose your source `vendor_boot`:**
+   - **Pick `vendor_boot.img`** (*No Root*) — select the original `vendor_boot.img` from your ROM ZIP.
+   - **Dump from Device** (*Root*) — dumps your active `vendor_boot` and saves a rollback backup.
+3. **Auto Download:** The app downloads the latest `OrangeFox-rodin-Universal-AVB-DISABLED.img` in the background with SHA-256 verification.
+4. **Repack options:** Leave **both toggles OFF** *(recommended)* → tap **Build Custom Image**.
+   - Turn **`Force LZ4 ramdisk`** ON only if a custom kernel fails to boot `zstd` (auto-enabled if `CONFIG_RD_ZSTD` is missing).
+   - Turn **`Keep ROM's DTB & cmdline`** ON only if your custom kernel refuses the Universal DTB.
+5. **Flash:** Tap **Copy** and flash `Download/RodinRepacker/OrangeFox-rodin-repacked.img` from Fastboot *(PC or Bugjaeger + OTG)*:
    ```bash
-   sh /sdcard/Download/rodin-repack.sh
-   ```
-
-   - Option `1`: dump your active `vendor_boot` (root) and save a backup automatically.
-   - Option `2`: select any `vendor_boot.img` file (**no root needed**).
-
-3. Flash the generated image (`/sdcard/Download/OrangeFox-rodin-repacked_a.img`, or `_b.img` on Slot B) via **Fastboot** (PC, or another phone with **Bugjaeger + OTG**):
-
-   ```bash
-   fastboot flash vendor_boot OrangeFox-rodin-repacked_a.img
-   ```
-
-   ```bash
+   fastboot flash vendor_boot OrangeFox-rodin-repacked.img
    fastboot reboot recovery
    ```
 
-## Building
+---
 
-Builds run via GitHub Actions (`.github/workflows/orangefox-build.yml`, manual dispatch):
+## Supported ROMs & Kernels (Universal — 1,617 Modules)
 
-- `runner`: `ubuntu-24.04` (or an Avrea 16-vCPU runner if installed)
-- `profiles`: `universal`
-- `repack_only`: `false` for a full compile (also saves the `recovery/root` cache), `true` for fast script/module repacks (~5–6 min)
+| ROM / Source | Kernel |
+| :--- | :--- |
+| **HyperOS 3 / 4** (Global & CN — OS3/OS4 Unified) | `6.6.118-android15-8-gb0395fa07b32-4k` (GKI 6.6) |
+| **AOSP 16** (Lunaris 3.14) | `6.6.118-android15-8-gb0395fa07b32-4k` |
+| **AOSP 17** (PixelOS 17.0) | Android 17 GKI 6.6 |
+| **rexprjkt OSS 16.2** | `6.6.89-android15-8-g03fb7c87b0b5-4k` |
+| **rexprjkt OSS 17.0** | `6.6.143-android15-8-ge6c23f621ca6-4k` |
+| **LineageOS 24.0** (Unofficial) | `6.6.143-android15-8-ge73c6b29af13-4k` |
+| **Halcyon** (Android 17) | `6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c` |
+| **Infinity X** (Android 17) | `6.6.165-android15-8-g1a2f0b4d91f7-4k` |
+| **RedPanda** (Linux **6.18**) | `6.18.68-RedPanda-g7c2409b19378-4k` |
+| **Other custom ROMs / custom 6.6.x kernels** | Use **`Rodin-Repacker.apk`** |
 
-Or locally inside an initialized `fox_16.0` tree:
+---
+
+## Highlights (`rodin-build-72-1`)
+
+- **Faster Recovery Boot:** Optimized module loading and moved haptics initialization to the background for a noticeably quicker boot.
+- **Smoother System Boot on HyperOS 3/4 (`6.6.118`):** Fixed module directory sorting so `6.6.118` ROMs always load their matching `6.6.118` modules on normal boot.
+- **Reliable A/B ROM Flashing & ADB Sideload:** Improved Virtual A/B snapshot/COW handling, `preloader_raw_{a,b}` support, automatic workspace preparation, and improved `/sideload` stability.
+- **Better Touch Compatibility on Custom 6.6 Kernels:** Improved GKI module detection for custom kernels and cleaner handoff when legacy `gt9966_rec` is present.
+- **USB-OTG & Decryption:** Full USB-OTG support (`/dev/block/sdd1`) and reliable FBE decryption.
+
+---
+
+## Verify Checksums
 
 ```bash
-python3 device/xiaomi/rodin/tools/patch-orangefox-recovery.py .
-source build/envsetup.sh
-export ALLOW_MISSING_DEPENDENCIES=true
-lunch twrp_rodin-bp2a-eng
-mka vendorbootimage avbtool
-bash device/xiaomi/rodin/tools/make-orangefox-vendor-boot.sh --both-avb --profile universal --out-dir out/target/product/rodin
+sha256sum -c RODIN-ORANGEFOX-SHA256SUMS.txt
 ```
 
-## Layout
+When reporting issues, share your **ROM/kernel (`uname -r`)**, **method used** (`.img` vs app), and **recovery logs** (`recovery.log`, `dmesg.log`, `logcat.txt`).
 
-```text
-.github/workflows/orangefox-build.yml   CI build workflow
-device/xiaomi/rodin/                    OrangeFox device tree, prebuilts, init scripts, patcher
-tools/                                  Verification script, swap helper, Windows safety helper, tests
-SHA256S.txt                             Release and prebuilt SHA-256 checksums
-```
+---
 
-## Credits
-
-- **OrangeFox Recovery Team** — recovery source (`R12.0` / `fox_16.0`).
-- **Team Win Recovery Project (TWRP)** — base recovery framework.
-- **osm0sis** — AnyKernel3 installer framework.
-- **rexprjkt** — OSS 16.2 (`6.6.89`) and 17.0 (`6.6.143`) kernel modules for `rodin` ([android_device_xiaomi_rodin-kernel](https://github.com/rexprjkt/android_device_xiaomi_rodin-kernel)).
-- **Lunaris AOSP, PixelOS, LineageOS & Halcyon** maintainers — ROM `vendor_boot` baselines for `rodin`.
-- **Xiaomi / MediaTek** — stock firmware, DTBs, vendor libraries, and kernel modules.
-- **nader295** — device tree maintainer.
-
-## License
-
-Licensed under the Apache License, Version 2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+*Maintained for `rodin` by **nadermagdy**.*

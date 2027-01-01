@@ -1,0 +1,73 @@
+name: Mirror OrangeFox Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repo:
+        description: Source repository (owner/name)
+        required: true
+        default: catui0041-alt/OrangeFox-rodin
+      source_tag:
+        description: Release tag to mirror from source repo
+        required: true
+        default: rodin-build-72-1
+      target_tag:
+        description: Release tag to create/update here
+        required: false
+        default: ""
+      release_title:
+        description: Release title
+        required: false
+        default: ""
+      release_notes:
+        description: Optional custom release notes (Markdown)
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Mirror release assets directly (GitHub to GitHub)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_REPO: ${{ inputs.source_repo }}
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          TARGET_TAG: ${{ inputs.target_tag }}
+          RELEASE_TITLE: ${{ inputs.release_title }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          TARGET_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${TARGET_TAG:-$SOURCE_TAG}"
+          mkdir -p assets
+
+          echo "Fetching release metadata from ${SOURCE_REPO}@${SOURCE_TAG}..."
+          gh release view "$SOURCE_TAG" --repo "$SOURCE_REPO" --json name,body,assets > meta.json
+
+          title="${RELEASE_TITLE:-$(jq -r '.name' meta.json)}"
+          if [ -n "$RELEASE_NOTES" ]; then
+            printf '%s\n' "$RELEASE_NOTES" > body.md
+          else
+            jq -r '.body // ""' meta.json > body.md
+          fi
+
+          echo "Downloading release assets on GitHub runner..."
+          gh release download "$SOURCE_TAG" --repo "$SOURCE_REPO" --dir assets --clobber
+          ls -lh assets/
+
+          if gh release view "$tag" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            echo "Updating existing release ${tag}..."
+            gh release edit "$tag" --repo "$TARGET_REPO" --title "$title" --notes-file body.md --latest
+            gh release upload "$tag" assets/* --repo "$TARGET_REPO" --clobber
+          else
+            echo "Creating release ${tag}..."
+            gh release create "$tag" assets/* --repo "$TARGET_REPO" --title "$title" --notes-file body.md --latest
+          fi
+
+          echo "Done! Mirrored ${SOURCE_REPO}@${SOURCE_TAG} -> ${TARGET_REPO}@${tag}"
