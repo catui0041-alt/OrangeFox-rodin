@@ -37,21 +37,29 @@ fastboot reboot recovery
 
 ---
 
-## Method 2: `Rodin-Repacker.apk` (Step-by-Step)
+## Method 2: `Rodin-Repacker.apk` (Visual Guide)
 
-1. **Install & open** `Rodin-Repacker.apk` on your phone (English is default; 8 languages available).
-2. **Choose your source `vendor_boot`:**
-   - **Pick `vendor_boot.img`** (*No Root*) — select the original `vendor_boot.img` from your ROM ZIP.
-   - **Dump from Device** (*Root*) — dumps your active `vendor_boot` and saves a rollback backup.
-3. **Auto Download:** The app downloads the latest `OrangeFox-rodin-Universal-AVB-DISABLED.img` in the background with SHA-256 verification.
-4. **Repack options:** Leave **both toggles OFF** *(recommended)* → tap **Build Custom Image**.
-   - Turn **`Force LZ4 ramdisk`** ON only if a custom kernel fails to boot `zstd` (auto-enabled if `CONFIG_RD_ZSTD` is missing).
-   - Turn **`Keep ROM's DTB & cmdline`** ON only if your custom kernel refuses the Universal DTB.
-5. **Flash:** Tap **Copy** and flash `Download/RodinRepacker/OrangeFox-rodin-repacked.img` from Fastboot *(PC or Bugjaeger + OTG)*:
-   ```bash
-   fastboot flash vendor_boot OrangeFox-rodin-repacked.img
-   fastboot reboot recovery
-   ```
+![OrangeFox Rodin Repacker 4-Step Visual Guide](docs/images/rodin-repacker-guide.png)
+
+- **Step 1:** Choose **Pick `vendor_boot.img`** (*No Root*) or **Dump from Device** (*Root*) → verify green card → tap **Continue**.
+- **Step 2:** The app automatically downloads the latest OrangeFox image with SHA-256 verification.
+- **Step 3:** Leave **both toggles OFF** *(recommended)* → tap **Build Custom Image**.
+  - `Force LZ4 ramdisk`: only if a custom kernel fails to boot `zstd` (auto-enabled when `CONFIG_RD_ZSTD` is missing).
+  - `Keep ROM's DTB & cmdline`: only if your custom kernel refuses the Universal DTB.
+- **Step 4:** Tap **Copy** and flash `Download/RodinRepacker/OrangeFox-rodin-repacked.img` via Fastboot *(PC or Bugjaeger + OTG)*:
+  ```bash
+  fastboot flash vendor_boot OrangeFox-rodin-repacked.img
+  fastboot reboot recovery
+  ```
+
+<details>
+<summary><b>View individual screenshots</b></summary>
+
+| 1. Pick Source | 1b. Verified | 2. Download | 3. Repack | 4. Done |
+| :---: | :---: | :---: | :---: | :---: |
+| ![Step 1](docs/images/step1-source.jpg) | ![Step 1b](docs/images/step1-verified.jpg) | ![Step 2](docs/images/step2-download.jpg) | ![Step 3](docs/images/step3-repack.jpg) | ![Step 4](docs/images/step4-done.jpg) |
+
+</details>
 
 ---
 
